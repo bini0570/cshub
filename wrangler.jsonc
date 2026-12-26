@@ -1,0 +1,21 @@
+{
+  "name": "cshub",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  }
+  // Attach your D1 database in the Cloudflare dashboard:
+  // Worker -> Settings -> Bindings -> Add -> D1 database (Binding name: DB)
+  // Or uncomment and fill in your real IDs below:
+  // "d1_databases": [
+  //   {
+  //     "binding": "DB",
+  //     "database_name": "your-database-name",
+  //     "database_id": "your-database-id"
+  //   }
+  // ]
+}
