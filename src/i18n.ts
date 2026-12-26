@@ -38,6 +38,8 @@ export const COPY = {
     reqError: 'Enter valid numbers > 0',
     minMaxError: 'Max must be >= Min',
     convError: '1–100%',
+    install: 'Install',
+    iosInstallHint: 'Share → Add to Home Screen',
   },
   am: {
     target: 'ታርጌት',
@@ -76,6 +78,8 @@ export const COPY = {
     reqError: 'ከ0 የሚበልጥ ቁጥር አስገባ',
     minMaxError: 'ከፍተኛ ≥ ዝቅተኛ',
     convError: '1–100%',
+    install: 'ጫን',
+    iosInstallHint: 'Share → Add to Home Screen',
   },
 } as const;
 

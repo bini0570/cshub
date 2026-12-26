@@ -5,12 +5,14 @@ import {
   Copy,
   Check,
   Download,
+  MonitorDown,
   Moon,
   RefreshCw,
   RotateCcw,
   Sun,
   TrendingUp,
 } from 'lucide-react';
+import { useInstallPrompt } from './lib/useInstallPrompt';
 import type { FundFlowConfig, Language, ThemePreference } from './types';
 import {
   buildTiersForRisk,
@@ -60,6 +62,7 @@ export function App() {
   const [copied, setCopied] = useState(false);
 
   const dict = t(lang);
+  const { canInstall, showIosHint, dismissIosHint, triggerInstall } = useInstallPrompt();
 
   useEffect(() => {
     saveTheme(theme);
@@ -237,6 +240,18 @@ export function App() {
               <span>FundFlow</span>
             </div>
             <div className="ff-header-actions">
+              {canInstall && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={triggerInstall}
+                  title={dict.install}
+                  aria-label={dict.install}
+                >
+                  <MonitorDown size={13} />
+                  <span>{dict.install}</span>
+                </button>
+              )}
               <div className="seg" role="group" aria-label="Language">
                 <button type="button" className={lang === 'en' ? 'active' : ''} onClick={() => setLang('en')}>
                   EN
@@ -255,6 +270,17 @@ export function App() {
               </button>
             </div>
           </div>
+
+          {showIosHint && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={dismissIosHint}
+              style={{ alignSelf: 'center', fontSize: 12, color: 'var(--accent-text)' }}
+            >
+              {dict.iosInstallHint} ×
+            </button>
+          )}
 
           <form className="setup-card" onSubmit={handleStart} noValidate>
             <div className="row-2">
@@ -402,6 +428,18 @@ export function App() {
         </div>
 
         <div className="ff-header-actions">
+          {canInstall && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={triggerInstall}
+              title={dict.install}
+              aria-label={dict.install}
+            >
+              <MonitorDown size={13} />
+              <span>{dict.install}</span>
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-sm"
@@ -439,6 +477,17 @@ export function App() {
           </button>
         </div>
       </header>
+
+      {showIosHint && (
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={dismissIosHint}
+          style={{ alignSelf: 'flex-end', fontSize: 12, color: 'var(--accent-text)' }}
+        >
+          {dict.iosInstallHint} ×
+        </button>
+      )}
 
       {/* Top Risk Slider */}
       <section className="card risk-card">
