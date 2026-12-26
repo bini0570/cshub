@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="FundFlow is a Monte Carlo probability-based fundraising and donation simulation calculator. Plan targets, model donor conversion, adjust risk skew, and analyze scenarios."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem('fundflow-color-scheme');
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta) meta.content = stored || 'dark';
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>FundFlow — Smart Donation Simulator</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
