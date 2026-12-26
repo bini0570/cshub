@@ -41,7 +41,6 @@ export function App() {
   const [audienceStr, setAudienceStr] = useState('');
   const [minStr, setMinStr] = useState('');
   const [maxStr, setMaxStr] = useState('');
-  const [convStr, setConvStr] = useState('');
   const [setupError, setSetupError] = useState('');
 
   const [showInputs, setShowInputs] = useState(false);
@@ -73,7 +72,8 @@ export function App() {
 
   const summary = useMemo(() => {
     if (!config) return null;
-    return runMonteCarloSimulation(config, undefined, 20261226);
+    // Donors = full listed audience (100% conversion)
+    return runMonteCarloSimulation({ ...config, conversionRate: 100 }, 100, 20261226);
   }, [config]);
 
   const handleStart = (e: React.FormEvent) => {
@@ -82,10 +82,9 @@ export function App() {
     const audience = Number(audienceStr);
     const min = Number(minStr);
     const max = Number(maxStr);
-    const conv = Number(convStr);
 
     if (
-      !targetStr || !audienceStr || !minStr || !maxStr || !convStr ||
+      !targetStr || !audienceStr || !minStr || !maxStr ||
       target <= 0 || audience <= 0 || min <= 0 || max <= 0
     ) {
       setSetupError(dict.reqError);
@@ -93,10 +92,6 @@ export function App() {
     }
     if (max < min) {
       setSetupError(dict.minMaxError);
-      return;
-    }
-    if (conv <= 0 || conv > 100) {
-      setSetupError(dict.convError);
       return;
     }
 
@@ -110,7 +105,7 @@ export function App() {
       audience: Math.round(audience),
       minDonation: Math.round(min),
       maxDonation: Math.round(max),
-      conversionRate: Math.round(conv * 10) / 10,
+      conversionRate: 100,
       simulationRuns: 10000,
       riskLevel: startRisk,
       isCustomDistribution: false,
@@ -120,7 +115,7 @@ export function App() {
       tiers: buildTiersForRisk(amounts, startRisk),
       conservativeOffset: 15,
       optimisticOffset: 15,
-      customScenarioConversion: Math.min(100, Math.round(conv * 1.1)),
+      customScenarioConversion: 100,
     });
   };
 
@@ -184,7 +179,6 @@ export function App() {
     setAudienceStr('');
     setMinStr('');
     setMaxStr('');
-    setConvStr('');
     setSetupError('');
     setShowInputs(false);
   };
@@ -314,25 +308,6 @@ export function App() {
                   />
                   <span className="unit">ETB</span>
                 </div>
-              </div>
-            </div>
-
-            <div className="field">
-              <label htmlFor="s-conv">{dict.conv}</label>
-              <div className="input-wrap">
-                <input
-                  id="s-conv"
-                  type="number"
-                  min="1"
-                  max="100"
-                  step="0.5"
-                  inputMode="decimal"
-                  className="input has-unit"
-                  placeholder="0"
-                  value={convStr}
-                  onChange={(e) => setConvStr(e.target.value)}
-                />
-                <span className="unit">%</span>
               </div>
             </div>
 
@@ -519,13 +494,11 @@ export function App() {
         </div>
         <div className="kpi">
           <span className="kpi-label">{dict.donors}</span>
-          <span className="kpi-val">{formatNumber(Math.round(summary.expectedDonors))}</span>
-          <span className="kpi-sub">/ {formatNumber(config.audience)} ({formatPercent(config.conversionRate, 0)})</span>
+          <span className="kpi-val">{formatNumber(config.audience)}</span>
         </div>
         <div className="kpi">
           <span className="kpi-label">{dict.need90}</span>
           <span className="kpi-val">{formatNumber(summary.donorsNeededP90)}</span>
-          <span className="kpi-sub">{formatNumber(summary.viewersNeededP90)} {dict.viewers}</span>
         </div>
         <div className="kpi">
           <span className="kpi-label">{dict.target}</span>
@@ -676,43 +649,28 @@ export function App() {
               />
             </div>
             <div className="field">
-              <label htmlFor="e-min">{dict.min} / {dict.max}</label>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <input
-                  id="e-min"
-                  type="number"
-                  className="input mini-input"
-                  value={config.minDonation}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (v > 0 && v <= config.maxDonation) handleRangeUpdate(v, config.maxDonation);
-                  }}
-                />
-                <input
-                  aria-label={dict.max}
-                  type="number"
-                  className="input mini-input"
-                  value={config.maxDonation}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (v >= config.minDonation) handleRangeUpdate(config.minDonation, v);
-                  }}
-                />
-              </div>
-            </div>
-            <div className="field">
-              <label htmlFor="e-conv">{dict.conv}</label>
+              <label htmlFor="e-min">{dict.min}</label>
               <input
-                id="e-conv"
+                id="e-min"
                 type="number"
-                min="1"
-                max="100"
-                step="0.5"
                 className="input mini-input"
-                value={config.conversionRate}
+                value={config.minDonation}
                 onChange={(e) => {
                   const v = Number(e.target.value);
-                  if (v >= 1 && v <= 100) setConfig({ ...config, conversionRate: v });
+                  if (v > 0 && v <= config.maxDonation) handleRangeUpdate(v, config.maxDonation);
+                }}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="e-max">{dict.max}</label>
+              <input
+                id="e-max"
+                type="number"
+                className="input mini-input"
+                value={config.maxDonation}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (v >= config.minDonation) handleRangeUpdate(config.minDonation, v);
                 }}
               />
             </div>
