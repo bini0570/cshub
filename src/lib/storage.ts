@@ -1,22 +1,8 @@
-import type {
-  FundFlowConfig,
-  Language,
-  ProbabilityPreset,
-  SavedSimulation,
-  ThemePreference,
-} from '../types';
-import {
-  buildTiersForRisk,
-  generateTierAmounts,
-  MAX_DONATION,
-  MAX_TIERS,
-  MIN_DONATION,
-} from './math';
+import type { CampaignConfig, Language, ThemePreference, VerifiedDonation } from '../types';
 
 const KEYS = {
-  config: 'fundflow-active-config-v1',
-  saved: 'fundflow-saved-simulations-v1',
-  presets: 'fundflow-prob-presets-v1',
+  campaign: 'fundflow-campaign-v2',
+  donations: 'fundflow-verified-donations-v1',
   theme: 'fundflow-color-scheme',
   lang: 'fundflow-lang',
 };
@@ -35,72 +21,35 @@ function safeWrite(key: string, value: unknown): void {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // Ignore storage quota or private-mode blocks
+    // ignore storage quota errors
   }
 }
 
-export function loadActiveConfig(): FundFlowConfig | null {
-  const cfg = safeRead<FundFlowConfig | null>(KEYS.config, null);
-  if (!cfg || !cfg.tiers || cfg.tiers.length === 0 || cfg.targetAmount <= 0 || cfg.audience <= 0) {
+export function loadLocalCampaign(): CampaignConfig | null {
+  const cfg = safeRead<CampaignConfig | null>(KEYS.campaign, null);
+  if (!cfg || !cfg.targetAmount || cfg.targetAmount <= 0 || !Array.isArray(cfg.accounts) || cfg.accounts.length === 0) {
     return null;
-  }
-  const min = Math.max(MIN_DONATION, Math.min(MAX_DONATION, Math.round(cfg.minDonation || MIN_DONATION)));
-  const max = Math.max(min, Math.min(MAX_DONATION, Math.round(cfg.maxDonation || MAX_DONATION)));
-  const needsMigration =
-    cfg.minDonation < MIN_DONATION ||
-    cfg.maxDonation > MAX_DONATION ||
-    cfg.tiers.length > MAX_TIERS ||
-    cfg.tiers.some((t) => t.amount < MIN_DONATION || t.amount > MAX_DONATION);
-
-  if (needsMigration) {
-    const amounts = generateTierAmounts(min, max, 'smart-50-100');
-    const migrated: FundFlowConfig = {
-      ...cfg,
-      minDonation: min,
-      maxDonation: max,
-      conversionRate: 100,
-      isCustomDistribution: false,
-      tiers: buildTiersForRisk(amounts, cfg.riskLevel ?? 25),
-    };
-    safeWrite(KEYS.config, migrated);
-    return migrated;
   }
   return cfg;
 }
 
-export function saveActiveConfig(config: FundFlowConfig): void {
-  safeWrite(KEYS.config, config);
+export function saveLocalCampaign(campaign: CampaignConfig): void {
+  safeWrite(KEYS.campaign, campaign);
 }
 
-export function clearActiveConfig(): void {
-  try {
-    localStorage.removeItem(KEYS.config);
-  } catch {
-    // ignore
-  }
+export function loadLocalDonations(): VerifiedDonation[] {
+  const list = safeRead<VerifiedDonation[]>(KEYS.donations, []);
+  return Array.isArray(list) ? list : [];
 }
 
-export function loadSavedSimulations(): SavedSimulation[] {
-  return safeRead<SavedSimulation[]>(KEYS.saved, []);
-}
-
-export function saveSimulationsList(list: SavedSimulation[]): void {
-  safeWrite(KEYS.saved, list);
-}
-
-export function loadPresets(): ProbabilityPreset[] {
-  return safeRead<ProbabilityPreset[]>(KEYS.presets, []);
-}
-
-export function savePresetsList(list: ProbabilityPreset[]): void {
-  safeWrite(KEYS.presets, list);
+export function saveLocalDonations(list: VerifiedDonation[]): void {
+  safeWrite(KEYS.donations, list);
 }
 
 export function loadTheme(): ThemePreference {
   try {
     const val = localStorage.getItem(KEYS.theme);
-    if (val === 'dark' || val === 'light') return val;
-    return 'dark';
+    return val === 'light' ? 'light' : 'dark';
   } catch {
     return 'dark';
   }
@@ -124,8 +73,7 @@ export function saveTheme(pref: ThemePreference): void {
 
 export function loadLanguage(): Language {
   try {
-    const val = localStorage.getItem(KEYS.lang);
-    return val === 'am' ? 'am' : 'en';
+    return localStorage.getItem(KEYS.lang) === 'am' ? 'am' : 'en';
   } catch {
     return 'en';
   }
@@ -134,16 +82,6 @@ export function loadLanguage(): Language {
 export function saveLanguage(lang: Language): void {
   try {
     localStorage.setItem(KEYS.lang, lang);
-  } catch {
-    // ignore
-  }
-}
-
-export function clearAllFundFlowData(): void {
-  try {
-    localStorage.removeItem(KEYS.config);
-    localStorage.removeItem(KEYS.saved);
-    localStorage.removeItem(KEYS.presets);
   } catch {
     // ignore
   }

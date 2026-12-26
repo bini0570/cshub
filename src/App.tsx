@@ -1,52 +1,67 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ChevronDown,
-  ChevronUp,
+  Loader2,
   MonitorDown,
   Moon,
-  RotateCcw,
+  Plus,
+  Settings,
   Sun,
+  Trash2,
   TrendingUp,
 } from 'lucide-react';
+import type {
+  BankAccount,
+  CampaignConfig,
+  Language,
+  ThemePreference,
+  TierGroup,
+  VerifiedDonation,
+} from './types';
+import {
+  buildLiveTierRows,
+  FIXED_TIERS,
+  groupDonationsLocally,
+  MAX_DONATION,
+  MIN_DONATION,
+} from './lib/tiers';
+import { formatNumber } from './lib/format';
+import {
+  loadLanguage,
+  loadLocalCampaign,
+  loadLocalDonations,
+  loadTheme,
+  saveLanguage,
+  saveLocalCampaign,
+  saveLocalDonations,
+  saveTheme,
+} from './lib/storage';
 import { useInstallPrompt } from './lib/useInstallPrompt';
 import { useAppUpdate } from './lib/useAppUpdate';
 import { UpdateModal } from './components/UpdateModal';
 import { DonationPanel } from './components/DonationPanel';
-import type { FundFlowConfig, Language, ThemePreference } from './types';
-import {
-  allocateTiersWithinTarget,
-  buildTiersForRisk,
-  generateTierAmounts,
-  getRiskMeta,
-  MAX_DONATION,
-  MIN_DONATION,
-  normalizeProbabilities,
-} from './lib/math';
-import { formatNumber, formatPercent } from './lib/format';
-import {
-  clearActiveConfig,
-  loadActiveConfig,
-  loadLanguage,
-  loadTheme,
-  saveActiveConfig,
-  saveLanguage,
-  saveTheme,
-} from './lib/storage';
 import { t } from './i18n';
 
+const EMPTY_ACCOUNT: BankAccount = { bankName: '', accountName: '', accountNumber: '' };
+
 export function App() {
-  const [config, setConfig] = useState<FundFlowConfig | null>(() => loadActiveConfig());
   const [lang, setLang] = useState<Language>(() => loadLanguage());
   const [theme, setTheme] = useState<ThemePreference>(() => loadTheme());
+  const [loading, setLoading] = useState(true);
+  const [useServer, setUseServer] = useState(false);
 
-  // Zero-state Target/Audience start empty; Min=50, Max=2000 with 10 tiers
+  const [campaign, setCampaign] = useState<CampaignConfig | null>(null);
+  const [editingSetup, setEditingSetup] = useState(false);
+
+  // Live verified donations state (starts at all zeros)
+  const [collected, setCollected] = useState(0);
+  const [donations, setDonations] = useState<VerifiedDonation[]>([]);
+  const [tierGroups, setTierGroups] = useState<TierGroup[]>([]);
+
+  // Setup form state
   const [targetStr, setTargetStr] = useState('');
-  const [audienceStr, setAudienceStr] = useState('');
-  const [minStr, setMinStr] = useState(String(MIN_DONATION));
-  const [maxStr, setMaxStr] = useState(String(MAX_DONATION));
+  const [accounts, setAccounts] = useState<BankAccount[]>([{ ...EMPTY_ACCOUNT }]);
+  const [savingSetup, setSavingSetup] = useState(false);
   const [setupError, setSetupError] = useState('');
-
-  const [showInputs, setShowInputs] = useState(false);
 
   const dict = t(lang);
   const { canInstall, showIosHint, dismissIosHint, triggerInstall } = useInstallPrompt();
@@ -60,145 +75,290 @@ export function App() {
     saveLanguage(lang);
   }, [lang]);
 
+  // Initial load from Cloudflare D1 API (falls back seamlessly to localStorage)
   useEffect(() => {
-    if (config) saveActiveConfig(config);
-  }, [config]);
+    let active = true;
+    const loadAll = async () => {
+      let serverReachable = false;
+      try {
+        const [campRes, donRes] = await Promise.all([
+          fetch('/api/campaign', { cache: 'no-store' }),
+          fetch('/api/donations', { cache: 'no-store' }),
+        ]);
+
+        if (campRes.ok && donRes.ok) {
+          serverReachable = true;
+          const campData = (await campRes.json()) as {
+            campaign?: {
+              targetAmount: number;
+              minDonation: number;
+              maxDonation: number;
+              accounts: BankAccount[];
+            } | null;
+          };
+          const donData = (await donRes.json()) as {
+            total?: number;
+            donations?: VerifiedDonation[];
+            tierGroups?: TierGroup[];
+          };
+
+          if (!active) return;
+          setUseServer(true);
+
+          if (campData.campaign && campData.campaign.targetAmount > 0 && campData.campaign.accounts?.length > 0) {
+            const loaded: CampaignConfig = {
+              targetAmount: campData.campaign.targetAmount,
+              minDonation: MIN_DONATION,
+              maxDonation: MAX_DONATION,
+              accounts: campData.campaign.accounts.slice(0, 3),
+              currency: 'ETB',
+            };
+            setCampaign(loaded);
+            saveLocalCampaign(loaded);
+          }
+
+          const list = Array.isArray(donData.donations) ? donData.donations : [];
+          const groups = Array.isArray(donData.tierGroups)
+            ? donData.tierGroups
+            : groupDonationsLocally(list);
+          setDonations(list);
+          setTierGroups(groups);
+          setCollected(Number(donData.total ?? 0));
+        }
+      } catch {
+        // Fallback below
+      }
+
+      if (!serverReachable && active) {
+        const localCamp = loadLocalCampaign();
+        if (localCamp) setCampaign(localCamp);
+        const localDons = loadLocalDonations();
+        setDonations(localDons);
+        setTierGroups(groupDonationsLocally(localDons));
+        setCollected(localDons.reduce((s, d) => s + d.amount, 0));
+      }
+
+      if (active) setLoading(false);
+    };
+
+    void loadAll();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const toggleTheme = () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
 
-  const previewTiers = useMemo(() => {
-    const mn = Number(minStr);
-    const mx = Number(maxStr);
-    if (
-      !Number.isFinite(mn) ||
-      !Number.isFinite(mx) ||
-      mn < MIN_DONATION ||
-      mx > MAX_DONATION ||
-      mx < mn
-    ) {
-      return [];
+  const liveTiers = useMemo(() => buildLiveTierRows(tierGroups), [tierGroups]);
+  const maxRevenue = useMemo(
+    () => Math.max(1, ...liveTiers.rows.map((r) => r.revenue)),
+    [liveTiers]
+  );
+
+  const openSetup = () => {
+    if (campaign) {
+      setTargetStr(String(campaign.targetAmount));
+      setAccounts(
+        campaign.accounts.length > 0
+          ? campaign.accounts.slice(0, 3).map((a) => ({ ...a }))
+          : [{ ...EMPTY_ACCOUNT }]
+      );
+    } else {
+      setTargetStr('');
+      setAccounts([{ ...EMPTY_ACCOUNT }]);
     }
-    return generateTierAmounts(mn, mx, 'smart-50-100');
-  }, [minStr, maxStr]);
+    setSetupError('');
+    setEditingSetup(true);
+  };
 
-  const allocation = useMemo(() => {
-    if (!config) return null;
-    return allocateTiersWithinTarget(config.tiers, config.audience, config.targetAmount);
-  }, [config]);
+  const updateAccountField = (idx: number, field: keyof BankAccount, value: string) => {
+    setAccounts((prev) => prev.map((a, i) => (i === idx ? { ...a, [field]: value } : a)));
+  };
 
-  const handleStart = (e: React.FormEvent) => {
+  const addAccountSlot = () => {
+    setAccounts((prev) => (prev.length >= 3 ? prev : [...prev, { ...EMPTY_ACCOUNT }]));
+  };
+
+  const removeAccountSlot = (idx: number) => {
+    setAccounts((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== idx)));
+  };
+
+  const handleSaveSetup = async (e: React.FormEvent) => {
     e.preventDefault();
-    const target = Number(targetStr);
-    const audience = Number(audienceStr);
-    const min = Number(minStr);
-    const max = Number(maxStr);
-
-    if (
-      !targetStr || !audienceStr || !minStr || !maxStr ||
-      target <= 0 || audience <= 0 || min <= 0 || max <= 0
-    ) {
-      setSetupError(dict.reqError);
-      return;
-    }
-    if (min < MIN_DONATION || max > MAX_DONATION) {
-      setSetupError(dict.rangeError);
-      return;
-    }
-    if (max < min) {
-      setSetupError(dict.minMaxError);
-      return;
-    }
-
     setSetupError('');
-    const amounts = generateTierAmounts(min, max, 'smart-50-100');
-    const startRisk = 25;
-    setConfig({
-      campaignName: 'FundFlow',
+    const target = Math.round(Number(targetStr));
+    if (!targetStr || !Number.isFinite(target) || target <= 0) {
+      setSetupError(dict.targetErr);
+      return;
+    }
+
+    const cleanedAccounts = accounts
+      .slice(0, 3)
+      .map((a) => ({
+        bankName: a.bankName.trim(),
+        accountName: a.accountName.trim(),
+        accountNumber: a.accountNumber.trim(),
+      }))
+      .filter((a) => a.bankName && a.accountName && a.accountNumber);
+
+    if (cleanedAccounts.length === 0) {
+      setSetupError(dict.accountErr);
+      return;
+    }
+
+    const nextCampaign: CampaignConfig = {
+      targetAmount: target,
+      minDonation: MIN_DONATION,
+      maxDonation: MAX_DONATION,
+      accounts: cleanedAccounts,
       currency: 'ETB',
-      targetAmount: Math.round(target),
-      audience: Math.round(audience),
-      minDonation: Math.round(min),
-      maxDonation: Math.round(max),
-      conversionRate: 100,
-      simulationRuns: 10000,
-      riskLevel: startRisk,
-      isCustomDistribution: false,
-      intervalMode: 'smart-50-100',
-      includeConversionUncertainty: false,
-      conversionUncertaintyStd: 5,
-      tiers: buildTiersForRisk(amounts, startRisk),
-      conservativeOffset: 15,
-      optimisticOffset: 15,
-      customScenarioConversion: 100,
-    });
+    };
+
+    setSavingSetup(true);
+    try {
+      if (useServer) {
+        const res = await fetch('/api/campaign', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(nextCampaign),
+        });
+        if (!res.ok) {
+          setSetupError(dict.saveErr);
+          return;
+        }
+        const data = (await res.json()) as { campaign?: CampaignConfig };
+        const saved: CampaignConfig = data.campaign
+          ? { ...data.campaign, currency: 'ETB' }
+          : nextCampaign;
+        setCampaign(saved);
+        saveLocalCampaign(saved);
+      } else {
+        setCampaign(nextCampaign);
+        saveLocalCampaign(nextCampaign);
+      }
+      setEditingSetup(false);
+    } catch {
+      // Offline fallback save
+      setCampaign(nextCampaign);
+      saveLocalCampaign(nextCampaign);
+      setEditingSetup(false);
+    } finally {
+      setSavingSetup(false);
+    }
   };
 
-  const handleRiskChange = (riskLevel: number) => {
-    setConfig((prev) => {
-      if (!prev) return prev;
-      const amounts = prev.tiers.map((x) => x.amount).sort((a, b) => a - b);
-      return {
-        ...prev,
-        riskLevel,
-        isCustomDistribution: false,
-        tiers: buildTiersForRisk(amounts, riskLevel),
-      };
-    });
+  const handleSubmitDonation = async (entry: {
+    amount: number;
+    txRef: string;
+    provider: string;
+    source: 'sms' | 'image' | 'pdf';
+    rawExcerpt: string;
+  }): Promise<{ ok: true } | { ok: false; duplicate: boolean; error?: string }> => {
+    if (useServer) {
+      const res = await fetch('/api/donations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(entry),
+      });
+      if (res.status === 409) {
+        return { ok: false, duplicate: true };
+      }
+      if (res.ok) {
+        const data = (await res.json()) as {
+          total?: number;
+          donations?: VerifiedDonation[];
+          tierGroups?: TierGroup[];
+        };
+        const list = Array.isArray(data.donations) ? data.donations : [];
+        const groups = Array.isArray(data.tierGroups)
+          ? data.tierGroups
+          : groupDonationsLocally(list);
+        setCollected(Number(data.total ?? 0));
+        setDonations(list);
+        setTierGroups(groups);
+        return { ok: true };
+      }
+      return { ok: false, duplicate: false, error: dict.scanErr };
+    }
+
+    // LocalStorage fallback
+    const local = loadLocalDonations();
+    if (local.some((d) => d.txRef === entry.txRef)) {
+      return { ok: false, duplicate: true };
+    }
+    const item: VerifiedDonation = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      txRef: entry.txRef,
+      amount: entry.amount,
+      provider: entry.provider,
+      source: entry.source,
+      createdAt: new Date().toISOString(),
+    };
+    const next = [item, ...local];
+    saveLocalDonations(next);
+    setDonations(next.slice(0, 20));
+    setTierGroups(groupDonationsLocally(next));
+    setCollected(next.reduce((s, d) => s + d.amount, 0));
+    return { ok: true };
   };
 
-  const handleRangeUpdate = (min: number, max: number) => {
-    setConfig((prev) => {
-      if (!prev || min < MIN_DONATION || max > MAX_DONATION || max < min) return prev;
-      const amounts = generateTierAmounts(min, max, 'smart-50-100');
-      return {
-        ...prev,
-        minDonation: Math.round(min),
-        maxDonation: Math.round(max),
-        isCustomDistribution: false,
-        tiers: buildTiersForRisk(amounts, prev.riskLevel),
-      };
-    });
-  };
+  const renderHeaderControls = (showSetupBtn: boolean) => (
+    <div className="ff-header-actions">
+      {canInstall && (
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={triggerInstall}
+          title={dict.install}
+          aria-label={dict.install}
+        >
+          <MonitorDown size={13} />
+          <span>{dict.install}</span>
+        </button>
+      )}
+      {showSetupBtn && (
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={openSetup}
+          title={dict.setup}
+          aria-label={dict.setup}
+        >
+          <Settings size={13} />
+          <span>{dict.setup}</span>
+        </button>
+      )}
+      <div className="seg" role="group" aria-label="Language">
+        <button type="button" className={lang === 'en' ? 'active' : ''} onClick={() => setLang('en')}>
+          EN
+        </button>
+        <button type="button" className={lang === 'am' ? 'active' : ''} onClick={() => setLang('am')}>
+          አማ
+        </button>
+      </div>
+      <button
+        type="button"
+        className="btn btn-icon"
+        style={{ height: 30, width: 30 }}
+        onClick={toggleTheme}
+        aria-label="Toggle theme"
+      >
+        {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+      </button>
+    </div>
+  );
 
-  const handleTierProb = (id: string, val: number) => {
-    const clean = Math.max(0, Math.min(100, Number.isFinite(val) ? val : 0));
-    setConfig((prev) =>
-      prev
-        ? {
-            ...prev,
-            isCustomDistribution: true,
-            tiers: prev.tiers.map((tier) =>
-              tier.id === id ? { ...tier, probability: clean } : tier
-            ),
-          }
-        : prev
+  // --- LOADING ---
+  if (loading) {
+    return (
+      <div className="setup-page">
+        <Loader2 size={26} className="spin" style={{ color: 'var(--accent-text)' }} />
+      </div>
     );
-  };
+  }
 
-  const handleNormalize = () => {
-    setConfig((prev) => {
-      if (!prev) return prev;
-      const norm = normalizeProbabilities(prev.tiers.map((x) => x.probability));
-      return {
-        ...prev,
-        tiers: prev.tiers.map((x, i) => ({ ...x, probability: norm[i] })),
-      };
-    });
-  };
-
-  const handleReset = () => {
-    clearActiveConfig();
-    setConfig(null);
-    setTargetStr('');
-    setAudienceStr('');
-    setMinStr(String(MIN_DONATION));
-    setMaxStr(String(MAX_DONATION));
-    setSetupError('');
-    setShowInputs(false);
-  };
-
-  // --- ZERO-STATE SETUP SCREEN ---
-  if (!config || !allocation) {
+  // --- CAMPAIGN SETUP SCREEN (Target + 1 to 3 Bank Accounts) ---
+  if (!campaign || editingSetup) {
     return (
       <>
         <div
@@ -206,59 +366,30 @@ export function App() {
           aria-hidden={updateAvailable || undefined}
           {...(updateAvailable ? ({ inert: '' } as Record<string, unknown>) : {})}
         >
-          <div className="setup-box">
-          <div className="ff-header">
-            <div className="ff-brand">
-              <div className="ff-logo">
-                <TrendingUp size={17} strokeWidth={2.5} />
+          <div className="setup-box setup-box-wide">
+            <div className="ff-header">
+              <div className="ff-brand">
+                <div className="ff-logo">
+                  <TrendingUp size={17} strokeWidth={2.5} />
+                </div>
+                <span>FundFlow</span>
               </div>
-              <span>FundFlow</span>
+              {renderHeaderControls(false)}
             </div>
-            <div className="ff-header-actions">
-              {canInstall && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={triggerInstall}
-                  title={dict.install}
-                  aria-label={dict.install}
-                >
-                  <MonitorDown size={13} />
-                  <span>{dict.install}</span>
-                </button>
-              )}
-              <div className="seg" role="group" aria-label="Language">
-                <button type="button" className={lang === 'en' ? 'active' : ''} onClick={() => setLang('en')}>
-                  EN
-                </button>
-                <button type="button" className={lang === 'am' ? 'active' : ''} onClick={() => setLang('am')}>
-                  አማ
-                </button>
-              </div>
+
+            {showIosHint && (
               <button
                 type="button"
-                className="btn btn-icon"
-                onClick={toggleTheme}
-                aria-label="Toggle theme"
+                className="btn btn-sm"
+                onClick={dismissIosHint}
+                style={{ alignSelf: 'center', fontSize: 12, color: 'var(--accent-text)' }}
               >
-                {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+                {dict.iosInstallHint} ×
               </button>
-            </div>
-          </div>
+            )}
 
-          {showIosHint && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={dismissIosHint}
-              style={{ alignSelf: 'center', fontSize: 12, color: 'var(--accent-text)' }}
-            >
-              {dict.iosInstallHint} ×
-            </button>
-          )}
-
-          <form className="setup-card" onSubmit={handleStart} noValidate>
-            <div className="row-2">
+            <form className="setup-card" onSubmit={handleSaveSetup} noValidate>
+              {/* Target Amount */}
               <div className="field">
                 <label htmlFor="s-target">{dict.target}</label>
                 <div className="input-wrap">
@@ -275,79 +406,206 @@ export function App() {
                   <span className="unit">ETB</span>
                 </div>
               </div>
-              <div className="field">
-                <label htmlFor="s-audience">{dict.audience}</label>
-                <input
-                  id="s-audience"
-                  type="number"
-                  min="1"
-                  inputMode="numeric"
-                  className="input"
-                  placeholder="0"
-                  value={audienceStr}
-                  onChange={(e) => setAudienceStr(e.target.value)}
-                />
-              </div>
-            </div>
 
-            <div className="row-2">
+              {/* Displayed Fixed Range + Other preview */}
               <div className="field">
-                <label htmlFor="s-min">{dict.min}</label>
-                <div className="input-wrap">
-                  <input
-                    id="s-min"
-                    type="number"
-                    min={MIN_DONATION}
-                    max={MAX_DONATION}
-                    inputMode="numeric"
-                    className="input has-unit"
-                    placeholder="50"
-                    value={minStr}
-                    onChange={(e) => setMinStr(e.target.value)}
-                  />
-                  <span className="unit">ETB</span>
+                <label>{dict.rangeLabel}</label>
+                <div className="chips">
+                  {FIXED_TIERS.map((amt, i) => (
+                    <span key={amt} className={`chip ${i === 0 ? 'first' : ''}`}>
+                      {formatNumber(amt)}
+                    </span>
+                  ))}
+                  <span className="chip other-chip">{dict.other}</span>
                 </div>
               </div>
-              <div className="field">
-                <label htmlFor="s-max">{dict.max}</label>
-                <div className="input-wrap">
-                  <input
-                    id="s-max"
-                    type="number"
-                    min={MIN_DONATION}
-                    max={MAX_DONATION}
-                    inputMode="numeric"
-                    className="input has-unit"
-                    placeholder="2000"
-                    value={maxStr}
-                    onChange={(e) => setMaxStr(e.target.value)}
-                  />
-                  <span className="unit">ETB</span>
-                </div>
-              </div>
-            </div>
 
-            {previewTiers.length > 0 && (
-              <div className="chips" aria-label="Generated donation intervals">
-                {previewTiers.slice(0, 24).map((amt, i) => (
-                  <span key={amt} className={`chip ${i === 0 ? 'first' : ''}`}>
-                    {amt.toLocaleString()}
-                  </span>
+              {/* Bank Accounts (1 to 3) */}
+              <div className="accounts-setup">
+                <div className="accounts-setup-head">
+                  <span className="card-title">{dict.bankAccounts} ({accounts.length}/3)</span>
+                  {accounts.length < 3 && (
+                    <button type="button" className="btn btn-sm" onClick={addAccountSlot}>
+                      <Plus size={13} />
+                      <span>{dict.addAccount}</span>
+                    </button>
+                  )}
+                </div>
+
+                {accounts.map((acc, idx) => (
+                  <div key={idx} className="account-slot">
+                    <div className="account-slot-head">
+                      <span>{dict.bankAccount} {idx + 1}</span>
+                      {accounts.length > 1 && (
+                        <button
+                          type="button"
+                          className="btn btn-icon btn-sm"
+                          style={{ width: 26, height: 26, color: 'var(--danger-text)', borderColor: 'transparent', background: 'var(--danger-soft)' }}
+                          onClick={() => removeAccountSlot(idx)}
+                          aria-label={`Remove account ${idx + 1}`}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                    <div className="row-2">
+                      <input
+                        type="text"
+                        className="input mini-input text-input"
+                        placeholder={dict.bankName}
+                        value={acc.bankName}
+                        onChange={(e) => updateAccountField(idx, 'bankName', e.target.value)}
+                      />
+                      <input
+                        type="text"
+                        className="input mini-input text-input"
+                        placeholder={dict.accountHolder}
+                        value={acc.accountName}
+                        onChange={(e) => updateAccountField(idx, 'accountName', e.target.value)}
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      className="input mini-input"
+                      placeholder={dict.accountNumber}
+                      value={acc.accountNumber}
+                      onChange={(e) => updateAccountField(idx, 'accountNumber', e.target.value)}
+                    />
+                  </div>
                 ))}
-                {previewTiers.length > 24 && (
-                  <span className="chip">+{previewTiers.length - 24}</span>
-                )}
               </div>
-            )}
 
-            {setupError && <div className="err-msg">{setupError}</div>}
+              {setupError && <div className="err-msg">{setupError}</div>}
 
-            <button type="submit" className="btn btn-primary">
-              {dict.calculate}
-            </button>
-          </form>
+              <div className="setup-actions">
+                {campaign && (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ height: 44 }}
+                    onClick={() => setEditingSetup(false)}
+                  >
+                    {dict.cancel}
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  style={{ flex: 1 }}
+                  disabled={savingSetup}
+                >
+                  {savingSetup ? <Loader2 size={16} className="spin" /> : campaign ? dict.save : dict.start}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
+        <UpdateModal
+          visible={updateAvailable}
+          isUpdating={isUpdating}
+          progress={progress}
+          error={updateError}
+          lang={lang}
+          onUpdate={applyUpdate}
+        />
+      </>
+    );
+  }
+
+  // --- LIVE FUNDRAISING MAIN PAGE ---
+  return (
+    <>
+      <div
+        className="ff-shell"
+        aria-hidden={updateAvailable || undefined}
+        {...(updateAvailable ? ({ inert: '' } as Record<string, unknown>) : {})}
+      >
+        <header className="ff-header">
+          <div className="ff-brand">
+            <div className="ff-logo">
+              <TrendingUp size={17} strokeWidth={2.5} />
+            </div>
+            <span>FundFlow</span>
+          </div>
+          {renderHeaderControls(true)}
+        </header>
+
+        {showIosHint && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={dismissIosHint}
+            style={{ alignSelf: 'flex-end', fontSize: 12, color: 'var(--accent-text)' }}
+          >
+            {dict.iosInstallHint} ×
+          </button>
+        )}
+
+        {/* 1. Target Battery Bar + 2. Bank Accounts + 3. SMS / Upload Verify */}
+        <DonationPanel
+          targetAmount={campaign.targetAmount}
+          currency={campaign.currency}
+          accounts={campaign.accounts}
+          collected={collected}
+          donations={donations}
+          lang={lang}
+          onSubmitDonation={handleSubmitDonation}
+        />
+
+        {/* 4. Live Donation Tiers Table (No Risk, No Probability — starts at 0) */}
+        <section className="card tiers-card" aria-label={dict.tiers}>
+          <div className="card-head">
+            <span className="card-title" style={{ fontSize: 15 }}>
+              {dict.tiers}
+            </span>
+            <span className="sum-pill ok">
+              {formatNumber(liveTiers.totalDonors)} {dict.donors}
+            </span>
+          </div>
+
+          <div className="table-wrap">
+            <table className="t tiers-table">
+              <thead>
+                <tr>
+                  <th>{dict.amount}</th>
+                  <th className="num">{dict.donors}</th>
+                  <th className="num">{dict.revenue}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {liveTiers.rows.map((row) => {
+                  const shareWidth =
+                    row.revenue > 0 ? Math.max(2, Math.min(100, (row.revenue / maxRevenue) * 100)) : 0;
+                  return (
+                    <tr key={row.key} className={row.isOther ? 'other-tier-row' : ''}>
+                      <td className={`tier-amt ${row.isOther ? '' : 'mono'}`}>
+                        {row.isOther ? dict.other : formatNumber(row.amount ?? 0)}
+                      </td>
+                      <td className="num tier-num">{formatNumber(row.donors)}</td>
+                      <td className="num tier-rev">
+                        <div className="rev-cell">
+                          <span className="tier-num">{formatNumber(row.revenue)}</span>
+                          <span className="rev-bar-track" aria-hidden="true">
+                            <span className="rev-bar-fill" style={{ width: `${shareWidth}%` }} />
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="tiers-total-row">
+                  <td>{dict.total}</td>
+                  <td className="num">{formatNumber(liveTiers.totalDonors)}</td>
+                  <td className="num tier-total-rev">{formatNumber(liveTiers.totalRevenue)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
       </div>
+
       <UpdateModal
         visible={updateAvailable}
         isUpdating={isUpdating}
@@ -356,309 +614,6 @@ export function App() {
         lang={lang}
         onUpdate={applyUpdate}
       />
-      </>
-    );
-  }
-
-  // --- CLEAN TIERS-FIRST DASHBOARD ---
-  const meta = getRiskMeta(config.riskLevel, config.isCustomDistribution);
-  const riskLabel =
-    meta.key === 'custom'
-      ? dict.custom
-      : meta.key === 'low'
-        ? dict.low
-        : meta.key === 'medium'
-          ? dict.medium
-          : dict.high;
-
-  const probSum = Math.round(config.tiers.reduce((a, b) => a + b.probability, 0) * 100) / 100;
-  const sumOk = Math.abs(probSum - 100) < 0.05;
-  const maxRevenue = Math.max(1, ...allocation.rows.map((b) => b.revenue));
-
-  return (
-    <>
-    <div
-      className="ff-shell"
-      aria-hidden={updateAvailable || undefined}
-      {...(updateAvailable ? ({ inert: '' } as Record<string, unknown>) : {})}
-    >
-      {/* Slim Top Header */}
-      <header className="ff-header">
-        <div className="ff-brand">
-          <div className="ff-logo">
-            <TrendingUp size={17} strokeWidth={2.5} />
-          </div>
-          <span>FundFlow</span>
-        </div>
-
-        <div className="ff-header-actions">
-          {canInstall && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={triggerInstall}
-              title={dict.install}
-              aria-label={dict.install}
-            >
-              <MonitorDown size={13} />
-              <span>{dict.install}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={handleReset}
-            title={dict.newCalc}
-          >
-            <RotateCcw size={13} />
-            <span>{dict.newCalc}</span>
-          </button>
-          <div className="seg" role="group" aria-label="Language">
-            <button type="button" className={lang === 'en' ? 'active' : ''} onClick={() => setLang('en')}>
-              EN
-            </button>
-            <button type="button" className={lang === 'am' ? 'active' : ''} onClick={() => setLang('am')}>
-              አማ
-            </button>
-          </div>
-          <button
-            type="button"
-            className="btn btn-icon"
-            style={{ height: 30, width: 30 }}
-            onClick={toggleTheme}
-            aria-label="Toggle theme"
-          >
-            {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
-          </button>
-        </div>
-      </header>
-
-      {showIosHint && (
-        <button
-          type="button"
-          className="btn btn-sm"
-          onClick={dismissIosHint}
-          style={{ alignSelf: 'flex-end', fontSize: 12, color: 'var(--accent-text)' }}
-        >
-          {dict.iosInstallHint} ×
-        </button>
-      )}
-
-      {/* Donation Battery Bar + SMS / Screenshot / PDF Verification */}
-      <DonationPanel
-        targetAmount={config.targetAmount}
-        currency={config.currency}
-        lang={lang}
-      />
-
-      {/* Top Risk Slider */}
-      <section className="card risk-card">
-        <div className="risk-head">
-          <label htmlFor="main-risk" className="card-title">
-            {dict.risk}
-          </label>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span className={`risk-pill ${meta.tone}`}>
-              {riskLabel}
-              {!config.isCustomDistribution && ` · ${config.riskLevel}%`}
-            </span>
-            {config.isCustomDistribution && (
-              <button type="button" className="btn btn-sm" onClick={() => handleRiskChange(config.riskLevel)}>
-                {dict.risk}
-              </button>
-            )}
-          </div>
-        </div>
-        <input
-          id="main-risk"
-          type="range"
-          min={0}
-          max={100}
-          step={1}
-          value={config.riskLevel}
-          onChange={(e) => handleRiskChange(Number(e.target.value))}
-          className="ff-slider is-risk"
-          aria-valuetext={`${riskLabel} ${config.riskLevel}%`}
-        />
-        <div className="risk-ends">
-          <span>{dict.smallGifts}</span>
-          <span>{dict.bigGifts}</span>
-        </div>
-      </section>
-
-      {/* Main Tiers Table (Capped <= Target, Full Numbers Only) */}
-      <section className="card tiers-card" aria-label={dict.tiers}>
-        <div className="card-head">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span className="card-title" style={{ fontSize: 15 }}>
-              {dict.tiers} ({config.tiers.length})
-            </span>
-            <span className={`sum-pill ${sumOk ? 'ok' : 'bad'}`}>
-              {formatPercent(probSum, 1)}
-            </span>
-          </div>
-          {!sumOk && (
-            <button type="button" className="btn btn-sm" onClick={handleNormalize}>
-              {dict.normalize}
-            </button>
-          )}
-        </div>
-
-        <div className="table-wrap">
-          <table className="t tiers-table">
-            <thead>
-              <tr>
-                <th>{dict.amount}</th>
-                <th className="col-hide-sm" style={{ width: 170 }}>{dict.risk}</th>
-                <th className="num">{dict.prob}</th>
-                <th className="num">{dict.donors}</th>
-                <th className="num">{dict.revenue}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {config.tiers.map((tier, idx) => {
-                const row = allocation.rows[idx];
-                const rev = row ? row.revenue : 0;
-                const donors = row ? row.donors : 0;
-                const shareWidth = Math.max(0, Math.min(100, (rev / maxRevenue) * 100));
-                return (
-                  <tr key={tier.id}>
-                    <td className="tier-amt mono">
-                      <span>{formatNumber(tier.amount)}</span>
-                    </td>
-                    <td className="col-hide-sm">
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        step={0.1}
-                        value={tier.probability}
-                        onChange={(e) => handleTierProb(tier.id, Number(e.target.value))}
-                        className="ff-slider"
-                        style={{ '--slider-progress': `${tier.probability}%` } as React.CSSProperties}
-                        aria-label={`${tier.amount} probability`}
-                      />
-                    </td>
-                    <td className="num">
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        step={0.1}
-                        className="input mini-input tier-prob-input"
-                        value={tier.probability}
-                        onChange={(e) => handleTierProb(tier.id, Number(e.target.value))}
-                        aria-label={`${tier.amount} %`}
-                      />
-                    </td>
-                    <td className="num tier-num">{formatNumber(donors)}</td>
-                    <td className="num tier-rev">
-                      <div className="rev-cell">
-                        <span className="tier-num">{formatNumber(rev)}</span>
-                        <span className="rev-bar-track" aria-hidden="true">
-                          <span className="rev-bar-fill" style={{ width: `${shareWidth}%` }} />
-                        </span>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-            <tfoot>
-              <tr className="tiers-total-row">
-                <td>{dict.total}</td>
-                <td className="col-hide-sm" />
-                <td className="num">{formatPercent(probSum, 1)}</td>
-                <td className="num">{formatNumber(allocation.totalDonors)}</td>
-                <td className="num tier-total-rev">{formatNumber(allocation.totalRevenue)}</td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </section>
-
-      {/* Collapsible Inputs */}
-      <section className="card" style={{ padding: '12px 14px' }}>
-        <button
-          type="button"
-          className="card-head"
-          onClick={() => setShowInputs((v) => !v)}
-          style={{ width: '100%', background: 'none', border: 0, cursor: 'pointer', padding: 0 }}
-        >
-          <span className="card-title">{dict.edit}</span>
-          {showInputs ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-        </button>
-
-        {showInputs && (
-          <div className="inline-controls">
-            <div className="field">
-              <label htmlFor="e-target">{dict.target}</label>
-              <input
-                id="e-target"
-                type="number"
-                className="input mini-input"
-                value={config.targetAmount}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (v > 0) setConfig({ ...config, targetAmount: v });
-                }}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="e-aud">{dict.audience}</label>
-              <input
-                id="e-aud"
-                type="number"
-                className="input mini-input"
-                value={config.audience}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (v > 0) setConfig({ ...config, audience: Math.round(v) });
-                }}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="e-min">{dict.min}</label>
-              <input
-                id="e-min"
-                type="number"
-                min={MIN_DONATION}
-                max={MAX_DONATION}
-                className="input mini-input"
-                value={config.minDonation}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (v >= MIN_DONATION && v <= config.maxDonation) handleRangeUpdate(v, config.maxDonation);
-                }}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="e-max">{dict.max}</label>
-              <input
-                id="e-max"
-                type="number"
-                min={MIN_DONATION}
-                max={MAX_DONATION}
-                className="input mini-input"
-                value={config.maxDonation}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (v >= config.minDonation && v <= MAX_DONATION) handleRangeUpdate(config.minDonation, v);
-                }}
-              />
-            </div>
-          </div>
-        )}
-      </section>
-    </div>
-    <UpdateModal
-      visible={updateAvailable}
-      isUpdating={isUpdating}
-      progress={progress}
-      error={updateError}
-      lang={lang}
-      onUpdate={applyUpdate}
-    />
     </>
   );
 }

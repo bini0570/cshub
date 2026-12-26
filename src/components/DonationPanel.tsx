@@ -1,14 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  AlertCircle,
+  Building2,
+  Check,
   CheckCircle2,
+  Copy,
   FileText,
   Image as ImageIcon,
   Loader2,
   MessageSquare,
   Upload,
-  AlertCircle,
 } from 'lucide-react';
-import type { Language } from '../types';
+import type { BankAccount, Language, VerifiedDonation } from '../types';
 import { formatNumber, formatPercent } from '../lib/format';
 import {
   extractTextFromImage,
@@ -17,46 +20,30 @@ import {
 } from '../lib/receiptParser';
 import { t } from '../i18n';
 
-export interface VerifiedDonation {
-  id: string | number;
-  txRef: string;
-  amount: number;
-  provider: string;
-  source: 'sms' | 'image' | 'pdf';
-  createdAt: string;
-}
-
-const LOCAL_DONATIONS_KEY = 'fundflow-verified-donations-v1';
-
-function loadLocalDonations(): VerifiedDonation[] {
-  try {
-    const raw = localStorage.getItem(LOCAL_DONATIONS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveLocalDonations(list: VerifiedDonation[]): void {
-  try {
-    localStorage.setItem(LOCAL_DONATIONS_KEY, JSON.stringify(list));
-  } catch {
-    // ignore storage errors
-  }
-}
-
 interface DonationPanelProps {
   targetAmount: number;
   currency: string;
+  accounts: BankAccount[];
+  collected: number;
+  donations: VerifiedDonation[];
   lang: Language;
+  onSubmitDonation: (entry: {
+    amount: number;
+    txRef: string;
+    provider: string;
+    source: 'sms' | 'image' | 'pdf';
+    rawExcerpt: string;
+  }) => Promise<{ ok: true } | { ok: false; duplicate: boolean; error?: string }>;
 }
 
 export const DonationPanel: React.FC<DonationPanelProps> = ({
   targetAmount,
   currency,
+  accounts,
+  collected,
+  donations,
   lang,
+  onSubmitDonation,
 }) => {
   const dict = t(lang);
   const [tab, setTab] = useState<'sms' | 'upload'>('sms');
@@ -64,92 +51,27 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [scanPct, setScanPct] = useState(0);
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [status, setStatus] = useState<{
     kind: 'ok' | 'err';
     text: string;
   } | null>(null);
 
-  const [donations, setDonations] = useState<VerifiedDonation[]>([]);
-  const [collected, setCollected] = useState(0);
-  const [useServer, setUseServer] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Load verified donations from Cloudflare D1 API (fallback to localStorage)
-  useEffect(() => {
-    let active = true;
-    const load = async () => {
-      try {
-        const res = await fetch('/api/donations', { cache: 'no-store' });
-        if (res.ok) {
-          const data = (await res.json()) as {
-            total?: number;
-            donations?: VerifiedDonation[];
-          };
-          if (!active) return;
-          setUseServer(true);
-          setCollected(Number(data.total ?? 0));
-          setDonations(Array.isArray(data.donations) ? data.donations : []);
-          return;
-        }
-      } catch {
-        // Fallback to localStorage below
-      }
-      if (!active) return;
-      const local = loadLocalDonations();
-      setDonations(local);
-      setCollected(local.reduce((s, d) => s + d.amount, 0));
-    };
-    void load();
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const persistVerified = async (entry: {
-    amount: number;
-    txRef: string;
-    provider: string;
-    source: 'sms' | 'image' | 'pdf';
-    rawExcerpt: string;
-  }) => {
-    if (useServer) {
-      const res = await fetch('/api/donations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(entry),
-      });
-      if (res.status === 409) {
-        return { ok: false as const, duplicate: true };
-      }
-      if (res.ok) {
-        const data = (await res.json()) as {
-          total?: number;
-          donations?: VerifiedDonation[];
-        };
-        setCollected(Number(data.total ?? 0));
-        setDonations(Array.isArray(data.donations) ? data.donations : []);
-        return { ok: true as const, duplicate: false };
-      }
+  const copyAccountNumber = async (num: string, idx: number) => {
+    try {
+      await navigator.clipboard.writeText(num);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = num;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
     }
-
-    // Local fallback when API/D1 is unreachable
-    const local = loadLocalDonations();
-    if (local.some((d) => d.txRef === entry.txRef)) {
-      return { ok: false as const, duplicate: true };
-    }
-    const nextItem: VerifiedDonation = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      txRef: entry.txRef,
-      amount: entry.amount,
-      provider: entry.provider,
-      source: entry.source,
-      createdAt: new Date().toISOString(),
-    };
-    const next = [nextItem, ...local];
-    saveLocalDonations(next);
-    setDonations(next.slice(0, 20));
-    setCollected(next.reduce((s, d) => s + d.amount, 0));
-    return { ok: true as const, duplicate: false };
+    setCopiedIdx(idx);
+    window.setTimeout(() => setCopiedIdx(null), 1600);
   };
 
   const handleVerifySms = async (e: React.FormEvent) => {
@@ -168,13 +90,16 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
         return;
       }
 
-      const saved = await persistVerified({
+      const saved = await onSubmitDonation({
         ...parsed,
         source: 'sms',
       });
 
-      if (!saved.ok && saved.duplicate) {
-        setStatus({ kind: 'err', text: dict.duplicateErr });
+      if (!saved.ok) {
+        setStatus({
+          kind: 'err',
+          text: saved.duplicate ? dict.duplicateErr : saved.error || dict.scanErr,
+        });
         return;
       }
 
@@ -219,13 +144,16 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
         return;
       }
 
-      const saved = await persistVerified({
+      const saved = await onSubmitDonation({
         ...parsed,
         source: isPdf ? 'pdf' : 'image',
       });
 
-      if (!saved.ok && saved.duplicate) {
-        setStatus({ kind: 'err', text: dict.duplicateErr });
+      if (!saved.ok) {
+        setStatus({
+          kind: 'err',
+          text: saved.duplicate ? dict.duplicateErr : saved.error || dict.scanErr,
+        });
         return;
       }
 
@@ -250,13 +178,11 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
 
   return (
     <div className="donation-stack">
-      {/* Battery-Style Donation Progress Bar */}
+      {/* 1. Battery-Style Target Progress Bar */}
       <section className="card battery-card" aria-label={dict.donationProgress}>
         <div className="battery-top">
           <div className="battery-amounts">
-            <span className="battery-raised mono">
-              {formatNumber(cappedDisplay)}
-            </span>
+            <span className="battery-raised mono">{formatNumber(cappedDisplay)}</span>
             <span className="battery-of mono">
               / {formatNumber(targetAmount)} {currency}
             </span>
@@ -273,10 +199,7 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
           aria-label={dict.donationProgress}
         >
           <div className="battery-body">
-            <div
-              className="battery-fill"
-              style={{ width: `${pctClamped}%` }}
-            />
+            <div className="battery-fill" style={{ width: `${pctClamped}%` }} />
             <div className="battery-segments" aria-hidden="true">
               {Array.from({ length: 10 }).map((_, i) => (
                 <span key={i} className="battery-seg" />
@@ -289,15 +212,40 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
         <div className="battery-foot mono">
           <span>0</span>
           <span>
-            {remaining > 0
-              ? `${formatNumber(remaining)} ${dict.left}`
-              : dict.targetReached}
+            {remaining > 0 ? `${formatNumber(remaining)} ${dict.left}` : dict.targetReached}
           </span>
           <span>{formatNumber(targetAmount)}</span>
         </div>
       </section>
 
-      {/* SMS / Upload Verification Card */}
+      {/* 2. Bank Accounts (1 to 3 cards directly under Target) */}
+      <section className="accounts-grid" aria-label={dict.bankAccounts}>
+        {accounts.map((acc, idx) => (
+          <div key={`${acc.accountNumber}-${idx}`} className="card account-card">
+            <div className="account-top">
+              <div className="account-bank-wrap">
+                <span className="account-icon">
+                  <Building2 size={15} />
+                </span>
+                <span className="account-bank">{acc.bankName}</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm account-copy-btn"
+                onClick={() => copyAccountNumber(acc.accountNumber, idx)}
+                aria-label={`${dict.copy} ${acc.bankName}`}
+              >
+                {copiedIdx === idx ? <Check size={13} /> : <Copy size={13} />}
+                <span>{copiedIdx === idx ? dict.copied : dict.copy}</span>
+              </button>
+            </div>
+            <div className="account-holder">{acc.accountName}</div>
+            <div className="account-number mono">{acc.accountNumber}</div>
+          </div>
+        ))}
+      </section>
+
+      {/* 3. SMS / Screenshot / PDF Verification Card */}
       <section className="card verify-card">
         <div className="seg verify-tabs" role="tablist" aria-label="Verify method">
           <button
@@ -338,11 +286,7 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
               placeholder={dict.smsPlaceholder}
               aria-label={dict.smsTab}
             />
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={verifying}
-            >
+            <button type="submit" className="btn btn-primary" disabled={verifying}>
               {verifying ? (
                 <>
                   <Loader2 size={15} className="spin" />
