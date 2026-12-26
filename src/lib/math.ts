@@ -13,77 +13,59 @@ export function makeId(prefix = 'id'): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}_${Date.now().toString(36)}`;
 }
 
+export const MIN_DONATION = 50;
+export const MAX_DONATION = 2000;
+export const MAX_TIERS = 10;
+export const DEFAULT_TEN_TIERS = [50, 100, 200, 300, 400, 500, 700, 1000, 1500, 2000];
+
 /**
- * Generates donation tiers following the user's exact interval rule:
- * Default ('smart-50-100'): starts at min (e.g. 50), jumps to the next 100 (e.g. 100),
- * then advances by +100 (100, 200, 300, 400, ...) up to max.
- * If the range is very large (> 50 tiers), scales smoothly after 1000 so charts stay crisp.
+ * Generates up to 10 donation tiers within [50, 2000].
+ * For the standard 50..2000 range, returns the 10 clean tiers:
+ * [50, 100, 200, 300, 400, 500, 700, 1000, 1500, 2000].
  */
 export function generateTierAmounts(
   rawMin: number,
   rawMax: number,
-  mode: IntervalMode = 'smart-50-100'
+  _mode: IntervalMode = 'smart-50-100'
 ): number[] {
-  const min = Math.max(1, Math.round(rawMin));
-  const max = Math.max(min, Math.round(rawMax));
+  const min = Math.max(MIN_DONATION, Math.min(MAX_DONATION, Math.round(rawMin)));
+  const max = Math.max(min, Math.min(MAX_DONATION, Math.round(rawMax)));
   if (min === max) return [min];
 
-  const amounts: number[] = [min];
-
-  const pushUnique = (val: number) => {
-    const rounded = Math.round(val);
-    if (rounded > amounts[amounts.length - 1] && rounded <= max) {
-      amounts.push(rounded);
-    }
-  };
-
-  if (mode === 'smart-50-100') {
-    const span = max - min;
-    // First step: jump to next multiple of 100 (e.g., 50 -> 100)
-    let next = min % 100 === 0 ? min + 100 : Math.ceil(min / 100) * 100;
-    if (next <= max) {
-      pushUnique(next);
-    }
-    // If span fits comfortably at +100 steps (up to 50 tiers), use exact +100 increments
-    if (span <= 5000) {
-      while (next + 100 <= max) {
-        next += 100;
-        pushUnique(next);
-      }
-    } else {
-      // Progressive steps for very wide ranges so UI remains fast and legible
-      const stepAfter = (cur: number) => {
-        if (cur < 1000) return 100;
-        if (cur < 5000) return 500;
-        if (cur < 20000) return 1000;
-        if (cur < 100000) return 5000;
-        return Math.ceil(span / 25 / 1000) * 1000;
-      };
-      let guard = 0;
-      while (next < max && guard < 80) {
-        const step = stepAfter(next);
-        next += step;
-        if (next <= max) pushUnique(next);
-        guard++;
-      }
-    }
-  } else {
-    const step =
-      mode === 'step-50' ? 50 : mode === 'step-100' ? 100 : mode === 'step-250' ? 250 : 500;
-    let cur = Math.floor(min / step) * step + step;
-    let guard = 0;
-    while (cur <= max && guard < 120) {
-      pushUnique(cur);
-      cur += step;
-      guard++;
-    }
+  if (min === MIN_DONATION && max === MAX_DONATION) {
+    return [...DEFAULT_TEN_TIERS];
   }
 
-  // Always include the exact max amount
-  if (amounts[amounts.length - 1] !== max) {
-    amounts.push(max);
+  // Build candidate steps (min -> next 100 -> +100 ... -> max)
+  const candidates: number[] = [min];
+  let next = min % 100 === 0 ? min + 100 : Math.ceil(min / 100) * 100;
+  while (next < max) {
+    if (next > candidates[candidates.length - 1]) {
+      candidates.push(next);
+    }
+    next += 100;
   }
-  return amounts;
+  if (candidates[candidates.length - 1] !== max) {
+    candidates.push(max);
+  }
+
+  if (candidates.length <= MAX_TIERS) {
+    return candidates;
+  }
+
+  // Pick exactly 10 evenly spaced tiers preserving exact min and max
+  const picked: number[] = [];
+  for (let i = 0; i < MAX_TIERS; i++) {
+    const idx = Math.round((i * (candidates.length - 1)) / (MAX_TIERS - 1));
+    const val = candidates[idx];
+    if (picked.length === 0 || val > picked[picked.length - 1]) {
+      picked.push(val);
+    }
+  }
+  if (picked[picked.length - 1] !== max) {
+    picked[picked.length - 1] = max;
+  }
+  return picked;
 }
 
 /**

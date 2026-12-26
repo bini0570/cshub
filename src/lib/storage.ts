@@ -5,6 +5,13 @@ import type {
   SavedSimulation,
   ThemePreference,
 } from '../types';
+import {
+  buildTiersForRisk,
+  generateTierAmounts,
+  MAX_DONATION,
+  MAX_TIERS,
+  MIN_DONATION,
+} from './math';
 
 const KEYS = {
   config: 'fundflow-active-config-v1',
@@ -36,6 +43,27 @@ export function loadActiveConfig(): FundFlowConfig | null {
   const cfg = safeRead<FundFlowConfig | null>(KEYS.config, null);
   if (!cfg || !cfg.tiers || cfg.tiers.length === 0 || cfg.targetAmount <= 0 || cfg.audience <= 0) {
     return null;
+  }
+  const min = Math.max(MIN_DONATION, Math.min(MAX_DONATION, Math.round(cfg.minDonation || MIN_DONATION)));
+  const max = Math.max(min, Math.min(MAX_DONATION, Math.round(cfg.maxDonation || MAX_DONATION)));
+  const needsMigration =
+    cfg.minDonation < MIN_DONATION ||
+    cfg.maxDonation > MAX_DONATION ||
+    cfg.tiers.length > MAX_TIERS ||
+    cfg.tiers.some((t) => t.amount < MIN_DONATION || t.amount > MAX_DONATION);
+
+  if (needsMigration) {
+    const amounts = generateTierAmounts(min, max, 'smart-50-100');
+    const migrated: FundFlowConfig = {
+      ...cfg,
+      minDonation: min,
+      maxDonation: max,
+      conversionRate: 100,
+      isCustomDistribution: false,
+      tiers: buildTiersForRisk(amounts, cfg.riskLevel ?? 25),
+    };
+    safeWrite(KEYS.config, migrated);
+    return migrated;
   }
   return cfg;
 }

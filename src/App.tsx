@@ -16,6 +16,8 @@ import {
   buildTiersForRisk,
   generateTierAmounts,
   getRiskMeta,
+  MAX_DONATION,
+  MIN_DONATION,
   normalizeProbabilities,
   runMonteCarloSimulation,
 } from './lib/math';
@@ -36,11 +38,11 @@ export function App() {
   const [lang, setLang] = useState<Language>(() => loadLanguage());
   const [theme, setTheme] = useState<ThemePreference>(() => loadTheme());
 
-  // Zero-state setup fields (always start empty)
+  // Zero-state Target/Audience start empty; Min=50, Max=2000 with 10 tiers
   const [targetStr, setTargetStr] = useState('');
   const [audienceStr, setAudienceStr] = useState('');
-  const [minStr, setMinStr] = useState('');
-  const [maxStr, setMaxStr] = useState('');
+  const [minStr, setMinStr] = useState(String(MIN_DONATION));
+  const [maxStr, setMaxStr] = useState(String(MAX_DONATION));
   const [setupError, setSetupError] = useState('');
 
   const [showInputs, setShowInputs] = useState(false);
@@ -66,7 +68,15 @@ export function App() {
   const previewTiers = useMemo(() => {
     const mn = Number(minStr);
     const mx = Number(maxStr);
-    if (!Number.isFinite(mn) || !Number.isFinite(mx) || mn <= 0 || mx < mn) return [];
+    if (
+      !Number.isFinite(mn) ||
+      !Number.isFinite(mx) ||
+      mn < MIN_DONATION ||
+      mx > MAX_DONATION ||
+      mx < mn
+    ) {
+      return [];
+    }
     return generateTierAmounts(mn, mx, 'smart-50-100');
   }, [minStr, maxStr]);
 
@@ -88,6 +98,10 @@ export function App() {
       target <= 0 || audience <= 0 || min <= 0 || max <= 0
     ) {
       setSetupError(dict.reqError);
+      return;
+    }
+    if (min < MIN_DONATION || max > MAX_DONATION) {
+      setSetupError(dict.rangeError);
       return;
     }
     if (max < min) {
@@ -134,7 +148,7 @@ export function App() {
 
   const handleRangeUpdate = (min: number, max: number) => {
     setConfig((prev) => {
-      if (!prev || min <= 0 || max < min) return prev;
+      if (!prev || min < MIN_DONATION || max > MAX_DONATION || max < min) return prev;
       const amounts = generateTierAmounts(min, max, 'smart-50-100');
       return {
         ...prev,
@@ -177,8 +191,8 @@ export function App() {
     setConfig(null);
     setTargetStr('');
     setAudienceStr('');
-    setMinStr('');
-    setMaxStr('');
+    setMinStr(String(MIN_DONATION));
+    setMaxStr(String(MAX_DONATION));
     setSetupError('');
     setShowInputs(false);
   };
@@ -283,7 +297,8 @@ export function App() {
                   <input
                     id="s-min"
                     type="number"
-                    min="1"
+                    min={MIN_DONATION}
+                    max={MAX_DONATION}
                     inputMode="numeric"
                     className="input has-unit"
                     placeholder="50"
@@ -299,7 +314,8 @@ export function App() {
                   <input
                     id="s-max"
                     type="number"
-                    min="1"
+                    min={MIN_DONATION}
+                    max={MAX_DONATION}
                     inputMode="numeric"
                     className="input has-unit"
                     placeholder="2000"
@@ -653,11 +669,13 @@ export function App() {
               <input
                 id="e-min"
                 type="number"
+                min={MIN_DONATION}
+                max={MAX_DONATION}
                 className="input mini-input"
                 value={config.minDonation}
                 onChange={(e) => {
                   const v = Number(e.target.value);
-                  if (v > 0 && v <= config.maxDonation) handleRangeUpdate(v, config.maxDonation);
+                  if (v >= MIN_DONATION && v <= config.maxDonation) handleRangeUpdate(v, config.maxDonation);
                 }}
               />
             </div>
@@ -666,11 +684,13 @@ export function App() {
               <input
                 id="e-max"
                 type="number"
+                min={MIN_DONATION}
+                max={MAX_DONATION}
                 className="input mini-input"
                 value={config.maxDonation}
                 onChange={(e) => {
                   const v = Number(e.target.value);
-                  if (v >= config.minDonation) handleRangeUpdate(config.minDonation, v);
+                  if (v >= config.minDonation && v <= MAX_DONATION) handleRangeUpdate(config.minDonation, v);
                 }}
               />
             </div>
