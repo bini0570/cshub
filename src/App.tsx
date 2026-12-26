@@ -9,6 +9,8 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { useInstallPrompt } from './lib/useInstallPrompt';
+import { useAppUpdate } from './lib/useAppUpdate';
+import { UpdateModal } from './components/UpdateModal';
 import type { FundFlowConfig, Language, ThemePreference } from './types';
 import {
   buildTiersForRisk,
@@ -46,6 +48,7 @@ export function App() {
 
   const dict = t(lang);
   const { canInstall, showIosHint, dismissIosHint, triggerInstall } = useInstallPrompt();
+  const { updateAvailable, isUpdating, progress, error: updateError, applyUpdate } = useAppUpdate();
 
   useEffect(() => {
     saveTheme(theme);
@@ -189,8 +192,13 @@ export function App() {
   // --- ZERO-STATE SETUP SCREEN ---
   if (!config || !summary) {
     return (
-      <div className="setup-page">
-        <div className="setup-box">
+      <>
+        <div
+          className="setup-page"
+          aria-hidden={updateAvailable || undefined}
+          {...(updateAvailable ? ({ inert: '' } as Record<string, unknown>) : {})}
+        >
+          <div className="setup-box">
           <div className="ff-header">
             <div className="ff-brand">
               <div className="ff-logo">
@@ -349,6 +357,15 @@ export function App() {
           </form>
         </div>
       </div>
+      <UpdateModal
+        visible={updateAvailable}
+        isUpdating={isUpdating}
+        progress={progress}
+        error={updateError}
+        lang={lang}
+        onUpdate={applyUpdate}
+      />
+      </>
     );
   }
 
@@ -378,7 +395,12 @@ export function App() {
   const roundedGap = Math.round(summary.gapToTarget);
 
   return (
-    <div className="ff-shell">
+    <>
+    <div
+      className="ff-shell"
+      aria-hidden={updateAvailable || undefined}
+      {...(updateAvailable ? ({ inert: '' } as Record<string, unknown>) : {})}
+    >
       {/* Slim Top Header */}
       <header className="ff-header">
         <div className="ff-brand">
@@ -698,6 +720,15 @@ export function App() {
         )}
       </section>
     </div>
+    <UpdateModal
+      visible={updateAvailable}
+      isUpdating={isUpdating}
+      progress={progress}
+      error={updateError}
+      lang={lang}
+      onUpdate={applyUpdate}
+    />
+    </>
   );
 }
 

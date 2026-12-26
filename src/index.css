@@ -762,3 +762,110 @@ table.t .num {
     max-width: 88px;
   }
 }
+
+/* Blocking Centered Update Modal */
+.update-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: light-dark(rgba(241, 245, 249, 0.84), rgba(4, 8, 18, 0.82));
+  backdrop-filter: blur(20px) saturate(0.65);
+  -webkit-backdrop-filter: blur(20px) saturate(0.65);
+  touch-action: none;
+}
+
+.update-card {
+  width: 100%;
+  max-width: 320px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  padding: 28px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  text-align: center;
+  box-shadow: 0 28px 70px -20px rgba(0, 0, 0, 0.6);
+  animation: updatePop 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes updatePop {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.update-icon {
+  width: 50px;
+  height: 50px;
+  border-radius: 15px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  display: grid;
+  place-items: center;
+}
+
+.update-title {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.update-btn {
+  width: 100%;
+  height: 46px;
+  font-size: 15px;
+}
+
+.update-progress-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.update-pct {
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--accent-text);
+  line-height: 1;
+}
+
+.update-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--subtle);
+  overflow: hidden;
+}
+
+.update-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #059669, #34d399);
+  transition: width 0.14s ease-out;
+}
+
+@keyframes ffSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin {
+  animation: ffSpin 0.9s linear infinite;
+}

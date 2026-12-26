@@ -34,6 +34,11 @@ export const COPY = {
     convError: '1–100%',
     install: 'Install',
     iosInstallHint: 'Share → Add to Home Screen',
+    updateAvailable: 'Update Available',
+    updateNow: 'Update',
+    updating: 'Updating...',
+    retryUpdate: 'Retry',
+    updateError: 'Update failed',
   },
   am: {
     target: 'ታርጌት',
@@ -68,6 +73,11 @@ export const COPY = {
     convError: '1–100%',
     install: 'ጫን',
     iosInstallHint: 'Share → Add to Home Screen',
+    updateAvailable: 'አዲስ አፕዴት አለ',
+    updateNow: 'አፕዴት',
+    updating: 'እየተጫነ ነው...',
+    retryUpdate: 'ድገም',
+    updateError: 'አልተሳካም',
   },
 } as const;
 

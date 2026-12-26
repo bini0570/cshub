@@ -5,18 +5,46 @@ import { defineConfig, type Plugin } from 'vite'
 
 const BUILD_VERSION = Date.now().toString(36)
 
+function collectAssets(distDir: string): string[] {
+  const skip = new Set(['_headers', 'sw.js', 'version.json'])
+  const urls: string[] = []
+
+  const walk = (dir: string, prefix = '') => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        walk(full, rel)
+      } else if (!skip.has(rel)) {
+        urls.push(`/${rel}`)
+      }
+    }
+  }
+
+  walk(distDir)
+  return urls
+}
+
 function autoUpdateManifestPlugin(): Plugin {
   return {
     name: 'fundflow-auto-update',
     apply: 'build',
     closeBundle() {
       const distDir = path.resolve(process.cwd(), 'dist')
-      // Emit fresh version.json so open tabs & installed PWAs auto-detect new deploys
+      const assets = collectAssets(distDir)
+
+      // Emit version.json with real built asset list & total byte size for genuine 1–100% update progress
+      const totalBytes = assets.reduce((sum, url) => {
+        const filePath = path.join(distDir, url.slice(1))
+        return sum + (fs.existsSync(filePath) ? fs.statSync(filePath).size : 0)
+      }, 0)
+
       fs.writeFileSync(
         path.join(distDir, 'version.json'),
-        JSON.stringify({ version: BUILD_VERSION }),
+        JSON.stringify({ version: BUILD_VERSION, assets, totalBytes }),
         'utf-8'
       )
+
       // Stamp unique cache version into dist/sw.js on every build
       const swPath = path.join(distDir, 'sw.js')
       if (fs.existsSync(swPath)) {
