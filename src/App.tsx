@@ -11,15 +11,16 @@ import {
 import { useInstallPrompt } from './lib/useInstallPrompt';
 import { useAppUpdate } from './lib/useAppUpdate';
 import { UpdateModal } from './components/UpdateModal';
+import { DonationPanel } from './components/DonationPanel';
 import type { FundFlowConfig, Language, ThemePreference } from './types';
 import {
+  allocateTiersWithinTarget,
   buildTiersForRisk,
   generateTierAmounts,
   getRiskMeta,
   MAX_DONATION,
   MIN_DONATION,
   normalizeProbabilities,
-  runMonteCarloSimulation,
 } from './lib/math';
 import { formatNumber, formatPercent } from './lib/format';
 import {
@@ -80,10 +81,9 @@ export function App() {
     return generateTierAmounts(mn, mx, 'smart-50-100');
   }, [minStr, maxStr]);
 
-  const summary = useMemo(() => {
+  const allocation = useMemo(() => {
     if (!config) return null;
-    // Donors = full listed audience (100% conversion)
-    return runMonteCarloSimulation({ ...config, conversionRate: 100 }, 100, 20261226);
+    return allocateTiersWithinTarget(config.tiers, config.audience, config.targetAmount);
   }, [config]);
 
   const handleStart = (e: React.FormEvent) => {
@@ -198,7 +198,7 @@ export function App() {
   };
 
   // --- ZERO-STATE SETUP SCREEN ---
-  if (!config || !summary) {
+  if (!config || !allocation) {
     return (
       <>
         <div
@@ -371,19 +371,9 @@ export function App() {
           ? dict.medium
           : dict.high;
 
-  const pct = config.targetAmount > 0 ? (summary.expectedTotal / config.targetAmount) * 100 : 0;
-  const fillCls =
-    summary.targetProbability >= 75 ? '' : summary.targetProbability >= 35 ? 'warn' : 'danger';
-  const oddsColor =
-    summary.targetProbability >= 75
-      ? 'var(--accent-text)'
-      : summary.targetProbability >= 35
-        ? 'var(--warn-text)'
-        : 'var(--danger-text)';
   const probSum = Math.round(config.tiers.reduce((a, b) => a + b.probability, 0) * 100) / 100;
   const sumOk = Math.abs(probSum - 100) < 0.05;
-  const maxRevenue = Math.max(1, ...summary.tierBreakdown.map((b) => b.expectedRevenue));
-  const roundedGap = Math.round(summary.gapToTarget);
+  const maxRevenue = Math.max(1, ...allocation.rows.map((b) => b.revenue));
 
   return (
     <>
@@ -454,6 +444,13 @@ export function App() {
         </button>
       )}
 
+      {/* Donation Battery Bar + SMS / Screenshot / PDF Verification */}
+      <DonationPanel
+        targetAmount={config.targetAmount}
+        currency={config.currency}
+        lang={lang}
+      />
+
       {/* Top Risk Slider */}
       <section className="card risk-card">
         <div className="risk-head">
@@ -489,58 +486,14 @@ export function App() {
         </div>
       </section>
 
-      {/* 6 Crisp KPI Tiles (Full Numbers) */}
-      <section className="kpi-grid" aria-label="Results">
-        <div className="kpi">
-          <span className="kpi-label">{dict.expected}</span>
-          <span className="kpi-val">{formatNumber(Math.round(summary.expectedTotal))}</span>
-          <span className="kpi-sub">{formatPercent(pct, 0)}</span>
-        </div>
-        <div className="kpi">
-          <span className="kpi-label">{dict.odds}</span>
-          <span className="kpi-val" style={{ color: oddsColor }}>
-            {formatPercent(summary.targetProbability, 1)}
-          </span>
-          <span className="kpi-sub">{formatNumber(summary.runs)}</span>
-        </div>
-        <div className="kpi">
-          <span className="kpi-label">{dict.avgGift}</span>
-          <span className="kpi-val">{formatNumber(Math.round(summary.expectedDonationPerDonor))}</span>
-          <span className="kpi-sub">±{formatNumber(Math.round(summary.donorStdDev))}</span>
-        </div>
-        <div className="kpi">
-          <span className="kpi-label">{dict.donors}</span>
-          <span className="kpi-val">{formatNumber(config.audience)}</span>
-        </div>
-        <div className="kpi">
-          <span className="kpi-label">{dict.need90}</span>
-          <span className="kpi-val">{formatNumber(summary.donorsNeededP90)}</span>
-        </div>
-        <div className="kpi">
-          <span className="kpi-label">{dict.target}</span>
-          <span className="kpi-val">{formatNumber(config.targetAmount)}</span>
-          <span className="kpi-sub" style={{ color: roundedGap >= 0 ? 'var(--accent-text)' : 'var(--danger-text)' }}>
-            {roundedGap >= 0 ? '+' : ''}
-            {formatNumber(roundedGap)}
-          </span>
-        </div>
-      </section>
-
-      {/* Progress Bar */}
-      <div className="progress-track" role="progressbar" aria-valuenow={Math.min(100, Math.round(pct))} aria-valuemin={0} aria-valuemax={100}>
-        <div className={`progress-fill ${fillCls}`} style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
-      </div>
-
-      {/* Main Tiers Table (Full Numbers Only, No Charts) */}
+      {/* Main Tiers Table (Capped <= Target, Full Numbers Only) */}
       <section className="card tiers-card" aria-label={dict.tiers}>
         <div className="card-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span className="card-title" style={{ fontSize: 15 }}>
               {dict.tiers} ({config.tiers.length})
             </span>
-            <span
-              className={`sum-pill ${sumOk ? 'ok' : 'bad'}`}
-            >
+            <span className={`sum-pill ${sumOk ? 'ok' : 'bad'}`}>
               {formatPercent(probSum, 1)}
             </span>
           </div>
@@ -564,9 +517,9 @@ export function App() {
             </thead>
             <tbody>
               {config.tiers.map((tier, idx) => {
-                const bd = summary.tierBreakdown[idx];
-                const rev = bd ? Math.round(bd.expectedRevenue) : 0;
-                const donors = bd ? Math.round(bd.expectedDonors) : 0;
+                const row = allocation.rows[idx];
+                const rev = row ? row.revenue : 0;
+                const donors = row ? row.donors : 0;
                 const shareWidth = Math.max(0, Math.min(100, (rev / maxRevenue) * 100));
                 return (
                   <tr key={tier.id}>
@@ -616,8 +569,8 @@ export function App() {
                 <td>{dict.total}</td>
                 <td className="col-hide-sm" />
                 <td className="num">{formatPercent(probSum, 1)}</td>
-                <td className="num">{formatNumber(Math.round(summary.expectedDonors))}</td>
-                <td className="num tier-total-rev">{formatNumber(Math.round(summary.expectedTotal))}</td>
+                <td className="num">{formatNumber(allocation.totalDonors)}</td>
+                <td className="num tier-total-rev">{formatNumber(allocation.totalRevenue)}</td>
               </tr>
             </tfoot>
           </table>

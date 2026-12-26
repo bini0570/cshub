@@ -15,7 +15,12 @@ function collectAssets(distDir: string): string[] {
       const full = path.join(dir, entry.name)
       if (entry.isDirectory()) {
         walk(full, rel)
-      } else if (!skip.has(rel)) {
+      } else if (
+        !skip.has(rel) &&
+        !entry.name.startsWith('pdf.worker') &&
+        !entry.name.startsWith('pdf-') &&
+        !entry.name.startsWith('src-')
+      ) {
         urls.push(`/${rel}`)
       }
     }

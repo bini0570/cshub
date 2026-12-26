@@ -138,6 +138,93 @@ export function buildTiersForRisk(
   }));
 }
 
+export interface CappedTierRow {
+  amount: number;
+  probability: number;
+  donors: number;
+  revenue: number;
+}
+
+/**
+ * Allocates integer donor counts across donation tiers while strictly guaranteeing:
+ * - revenue === donors * amount for every row
+ * - sum(revenue) <= targetAmount ALWAYS (regardless of Risk slider or Audience size)
+ */
+export function allocateTiersWithinTarget(
+  tiers: DonationTier[],
+  audience: number,
+  targetAmount: number
+): { rows: CappedTierRow[]; totalDonors: number; totalRevenue: number } {
+  const sorted = [...tiers].sort((a, b) => a.amount - b.amount);
+  const probSum = sorted.reduce((s, t) => s + Math.max(0, t.probability), 0);
+  if (sorted.length === 0 || targetAmount <= 0 || audience <= 0 || probSum <= 0) {
+    return {
+      rows: sorted.map((t) => ({ amount: t.amount, probability: t.probability, donors: 0, revenue: 0 })),
+      totalDonors: 0,
+      totalRevenue: 0,
+    };
+  }
+
+  const probs = sorted.map((t) => Math.max(0, t.probability) / probSum);
+  const rawDonors = probs.map((p) => audience * p);
+  const rawTotal = rawDonors.reduce((s, d, i) => s + d * sorted[i].amount, 0);
+
+  const scale = rawTotal > targetAmount ? targetAmount / rawTotal : 1;
+  const idealDonors = rawDonors.map((d) => d * scale);
+  const intDonors = idealDonors.map((d) => Math.floor(d));
+
+  let spent = intDonors.reduce((s, cnt, i) => s + cnt * sorted[i].amount, 0);
+
+  // Guard against any edge case where floor sum exceeds target
+  while (spent > targetAmount) {
+    let reduced = false;
+    for (let i = sorted.length - 1; i >= 0; i--) {
+      if (intDonors[i] > 0) {
+        intDonors[i] -= 1;
+        spent -= sorted[i].amount;
+        reduced = true;
+        break;
+      }
+    }
+    if (!reduced) break;
+  }
+
+  // Fill remaining budget greedily using largest fractional remainder (never exceeding targetAmount)
+  if (scale < 1) {
+    const order = sorted
+      .map((t, i) => ({ i, rem: idealDonors[i] - intDonors[i], amount: t.amount }))
+      .sort((a, b) => b.rem - a.rem || a.amount - b.amount);
+
+    let budget = targetAmount - spent;
+    let progressed = true;
+    while (budget > 0 && progressed) {
+      progressed = false;
+      for (const item of order) {
+        if (item.amount <= budget) {
+          intDonors[item.i] += 1;
+          budget -= item.amount;
+          spent += item.amount;
+          progressed = true;
+          break;
+        }
+      }
+    }
+  }
+
+  const rows: CappedTierRow[] = sorted.map((t, i) => ({
+    amount: t.amount,
+    probability: probs[i] * 100,
+    donors: intDonors[i],
+    revenue: intDonors[i] * t.amount,
+  }));
+
+  return {
+    rows,
+    totalDonors: rows.reduce((s, r) => s + r.donors, 0),
+    totalRevenue: rows.reduce((s, r) => s + r.revenue, 0),
+  };
+}
+
 /**
  * Seeded PRNG (Mulberry32) so simulations can be reproducible and responsive.
  */
