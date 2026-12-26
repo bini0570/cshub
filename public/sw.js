@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fundflow-v2';
+const CACHE_NAME = '__CACHE_VERSION__';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
@@ -23,9 +23,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) =>
-        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-      )
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -37,10 +35,16 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first for HTML navigation so updates from Cloudflare Pages arrive promptly
+  // Always bypass cache for version.json and sw.js
+  if (url.pathname === '/version.json' || url.pathname === '/sw.js') {
+    event.respondWith(fetch(request, { cache: 'no-store' }));
+    return;
+  }
+
+  // Network-first for HTML navigation so fresh deploys load immediately
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-store' })
         .then((response) => {
           const copy = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
@@ -51,7 +55,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first with background network fill for static assets
+  // Cache-first for hashed immutable assets & icons
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) return cached;

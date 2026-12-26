@@ -2,12 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
-  Copy,
-  Check,
-  Download,
   MonitorDown,
   Moon,
-  RefreshCw,
   RotateCcw,
   Sun,
   TrendingUp,
@@ -20,9 +16,8 @@ import {
   getRiskMeta,
   normalizeProbabilities,
   runMonteCarloSimulation,
-  runScenarioAnalysis,
 } from './lib/math';
-import { formatCompactCurrency, formatCurrency, formatNumber, formatPercent } from './lib/format';
+import { formatNumber, formatPercent } from './lib/format';
 import {
   clearActiveConfig,
   loadActiveConfig,
@@ -32,19 +27,12 @@ import {
   saveLanguage,
   saveTheme,
 } from './lib/storage';
-import { buildTextSummary, exportSimulationCSV, exportSimulationPDF } from './lib/export';
 import { t } from './i18n';
-import {
-  DonorsByTierChart,
-  ProbabilityDistributionChart,
-  RevenueByTierChart,
-} from './components/Charts';
 
 export function App() {
   const [config, setConfig] = useState<FundFlowConfig | null>(() => loadActiveConfig());
   const [lang, setLang] = useState<Language>(() => loadLanguage());
   const [theme, setTheme] = useState<ThemePreference>(() => loadTheme());
-  const [seed, setSeed] = useState<number>(20261226);
 
   // Zero-state setup fields (always start empty)
   const [targetStr, setTargetStr] = useState('');
@@ -54,10 +42,7 @@ export function App() {
   const [convStr, setConvStr] = useState('');
   const [setupError, setSetupError] = useState('');
 
-  // Simple UI toggles
-  const [tierTab, setTierTab] = useState<'prob' | 'donors' | 'rev'>('prob');
   const [showInputs, setShowInputs] = useState(false);
-  const [copied, setCopied] = useState(false);
 
   const dict = t(lang);
   const { canInstall, showIosHint, dismissIosHint, triggerInstall } = useInstallPrompt();
@@ -85,13 +70,8 @@ export function App() {
 
   const summary = useMemo(() => {
     if (!config) return null;
-    return runMonteCarloSimulation(config, undefined, seed);
-  }, [config, seed]);
-
-  const scenarios = useMemo(() => {
-    if (!config) return [];
-    return runScenarioAnalysis(config, seed + 17);
-  }, [config, seed]);
+    return runMonteCarloSimulation(config, undefined, 20261226);
+  }, [config]);
 
   const handleStart = (e: React.FormEvent) => {
     e.preventDefault();
@@ -139,7 +119,6 @@ export function App() {
       optimisticOffset: 15,
       customScenarioConversion: Math.min(100, Math.round(conv * 1.1)),
     });
-    setSeed((s) => s + 1);
   };
 
   const handleRiskChange = (riskLevel: number) => {
@@ -205,23 +184,6 @@ export function App() {
     setConvStr('');
     setSetupError('');
     setShowInputs(false);
-  };
-
-  const handleCopy = async () => {
-    if (!config || !summary) return;
-    const text = buildTextSummary(config, summary, scenarios);
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-    }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
   };
 
   // --- ZERO-STATE SETUP SCREEN ---
@@ -390,7 +352,7 @@ export function App() {
     );
   }
 
-  // --- CLEAN SINGLE-SCREEN DASHBOARD ---
+  // --- CLEAN TIERS-FIRST DASHBOARD ---
   const meta = getRiskMeta(config.riskLevel, config.isCustomDistribution);
   const riskLabel =
     meta.key === 'custom'
@@ -412,6 +374,8 @@ export function App() {
         : 'var(--danger-text)';
   const probSum = Math.round(config.tiers.reduce((a, b) => a + b.probability, 0) * 100) / 100;
   const sumOk = Math.abs(probSum - 100) < 0.05;
+  const maxRevenue = Math.max(1, ...summary.tierBreakdown.map((b) => b.expectedRevenue));
+  const roundedGap = Math.round(summary.gapToTarget);
 
   return (
     <div className="ff-shell">
@@ -437,15 +401,6 @@ export function App() {
               <span>{dict.install}</span>
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setSeed(Math.floor(Math.random() * 1_000_000_000))}
-            aria-label={dict.rerun}
-            title={dict.rerun}
-          >
-            <RefreshCw size={13} />
-          </button>
           <button
             type="button"
             className="btn btn-sm"
@@ -521,11 +476,11 @@ export function App() {
         </div>
       </section>
 
-      {/* 6 Crisp KPI Tiles */}
+      {/* 6 Crisp KPI Tiles (Full Numbers) */}
       <section className="kpi-grid" aria-label="Results">
         <div className="kpi">
           <span className="kpi-label">{dict.expected}</span>
-          <span className="kpi-val">{formatCompactCurrency(summary.expectedTotal, config.currency)}</span>
+          <span className="kpi-val">{formatNumber(Math.round(summary.expectedTotal))}</span>
           <span className="kpi-sub">{formatPercent(pct, 0)}</span>
         </div>
         <div className="kpi">
@@ -537,12 +492,12 @@ export function App() {
         </div>
         <div className="kpi">
           <span className="kpi-label">{dict.avgGift}</span>
-          <span className="kpi-val">{formatCurrency(summary.expectedDonationPerDonor, config.currency, 0)}</span>
-          <span className="kpi-sub">±{formatNumber(summary.donorStdDev)}</span>
+          <span className="kpi-val">{formatNumber(Math.round(summary.expectedDonationPerDonor))}</span>
+          <span className="kpi-sub">±{formatNumber(Math.round(summary.donorStdDev))}</span>
         </div>
         <div className="kpi">
           <span className="kpi-label">{dict.donors}</span>
-          <span className="kpi-val">{formatNumber(summary.expectedDonors)}</span>
+          <span className="kpi-val">{formatNumber(Math.round(summary.expectedDonors))}</span>
           <span className="kpi-sub">/ {formatNumber(config.audience)} ({formatPercent(config.conversionRate, 0)})</span>
         </div>
         <div className="kpi">
@@ -552,10 +507,10 @@ export function App() {
         </div>
         <div className="kpi">
           <span className="kpi-label">{dict.target}</span>
-          <span className="kpi-val">{formatCompactCurrency(config.targetAmount, config.currency)}</span>
-          <span className="kpi-sub">
-            {summary.gapToTarget >= 0 ? '+' : ''}
-            {formatCompactCurrency(summary.gapToTarget, config.currency)}
+          <span className="kpi-val">{formatNumber(config.targetAmount)}</span>
+          <span className="kpi-sub" style={{ color: roundedGap >= 0 ? 'var(--accent-text)' : 'var(--danger-text)' }}>
+            {roundedGap >= 0 ? '+' : ''}
+            {formatNumber(roundedGap)}
           </span>
         </div>
       </section>
@@ -565,72 +520,32 @@ export function App() {
         <div className={`progress-fill ${fillCls}`} style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
       </div>
 
-      {/* Main Tiers Card (Chart + Table) */}
-      <section className="card" aria-label={dict.tierView}>
+      {/* Main Tiers Table (Full Numbers Only, No Charts) */}
+      <section className="card tiers-card" aria-label={dict.tiers}>
         <div className="card-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span className="card-title">
-              {dict.tierView} ({config.tiers.length})
+            <span className="card-title" style={{ fontSize: 15 }}>
+              {dict.tiers} ({config.tiers.length})
             </span>
             <span
-              className="mono"
-              style={{
-                fontSize: 11.5,
-                fontWeight: 600,
-                color: sumOk ? 'var(--accent-text)' : 'var(--danger-text)',
-              }}
+              className={`sum-pill ${sumOk ? 'ok' : 'bad'}`}
             >
               {formatPercent(probSum, 1)}
             </span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            {!sumOk && (
-              <button type="button" className="btn btn-sm" onClick={handleNormalize}>
-                {dict.normalize}
-              </button>
-            )}
-            <div className="seg">
-              <button
-                type="button"
-                className={tierTab === 'prob' ? 'active' : ''}
-                onClick={() => setTierTab('prob')}
-              >
-                {dict.probTab}
-              </button>
-              <button
-                type="button"
-                className={tierTab === 'donors' ? 'active' : ''}
-                onClick={() => setTierTab('donors')}
-              >
-                {dict.donorsTab}
-              </button>
-              <button
-                type="button"
-                className={tierTab === 'rev' ? 'active' : ''}
-                onClick={() => setTierTab('rev')}
-              >
-                {dict.revTab}
-              </button>
-            </div>
-          </div>
+          {!sumOk && (
+            <button type="button" className="btn btn-sm" onClick={handleNormalize}>
+              {dict.normalize}
+            </button>
+          )}
         </div>
 
-        {tierTab === 'prob' && (
-          <ProbabilityDistributionChart tiers={summary.tierBreakdown} currency={config.currency} />
-        )}
-        {tierTab === 'donors' && (
-          <DonorsByTierChart tiers={summary.tierBreakdown} currency={config.currency} />
-        )}
-        {tierTab === 'rev' && (
-          <RevenueByTierChart tiers={summary.tierBreakdown} currency={config.currency} />
-        )}
-
         <div className="table-wrap">
-          <table className="t">
+          <table className="t tiers-table">
             <thead>
               <tr>
                 <th>{dict.amount}</th>
-                <th className="col-hide-sm">{dict.risk}</th>
+                <th className="col-hide-sm" style={{ width: 170 }}>{dict.risk}</th>
                 <th className="num">{dict.prob}</th>
                 <th className="num">{dict.donors}</th>
                 <th className="num">{dict.revenue}</th>
@@ -639,12 +554,15 @@ export function App() {
             <tbody>
               {config.tiers.map((tier, idx) => {
                 const bd = summary.tierBreakdown[idx];
+                const rev = bd ? Math.round(bd.expectedRevenue) : 0;
+                const donors = bd ? Math.round(bd.expectedDonors) : 0;
+                const shareWidth = Math.max(0, Math.min(100, (rev / maxRevenue) * 100));
                 return (
                   <tr key={tier.id}>
-                    <td className="mono" style={{ fontWeight: 600 }}>
-                      {formatNumber(tier.amount)}
+                    <td className="tier-amt mono">
+                      <span>{formatNumber(tier.amount)}</span>
                     </td>
-                    <td className="col-hide-sm" style={{ width: 180 }}>
+                    <td className="col-hide-sm">
                       <input
                         type="range"
                         min={0}
@@ -663,19 +581,34 @@ export function App() {
                         min={0}
                         max={100}
                         step={0.1}
-                        className="input mini-input"
-                        style={{ width: 68, textAlign: 'end' }}
+                        className="input mini-input tier-prob-input"
                         value={tier.probability}
                         onChange={(e) => handleTierProb(tier.id, Number(e.target.value))}
                         aria-label={`${tier.amount} %`}
                       />
                     </td>
-                    <td className="num">{bd ? formatNumber(bd.expectedDonors) : '0'}</td>
-                    <td className="num">{bd ? formatCompactCurrency(bd.expectedRevenue, config.currency) : '0'}</td>
+                    <td className="num tier-num">{formatNumber(donors)}</td>
+                    <td className="num tier-rev">
+                      <div className="rev-cell">
+                        <span className="tier-num">{formatNumber(rev)}</span>
+                        <span className="rev-bar-track" aria-hidden="true">
+                          <span className="rev-bar-fill" style={{ width: `${shareWidth}%` }} />
+                        </span>
+                      </div>
+                    </td>
                   </tr>
                 );
               })}
             </tbody>
+            <tfoot>
+              <tr className="tiers-total-row">
+                <td>{dict.total}</td>
+                <td className="col-hide-sm" />
+                <td className="num">{formatPercent(probSum, 1)}</td>
+                <td className="num">{formatNumber(Math.round(summary.expectedDonors))}</td>
+                <td className="num tier-total-rev">{formatNumber(Math.round(summary.expectedTotal))}</td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       </section>
@@ -764,33 +697,6 @@ export function App() {
           </div>
         )}
       </section>
-
-      {/* Slim Bottom Export Bar */}
-      <footer className="bottom-bar">
-        <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>{dict.noData}</span>
-        <div style={{ display: 'flex', gap: 6 }}>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => exportSimulationCSV(config, summary, scenarios)}
-          >
-            <Download size={13} />
-            <span>CSV</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => exportSimulationPDF(config, summary, scenarios)}
-          >
-            <Download size={13} />
-            <span>PDF</span>
-          </button>
-          <button type="button" className="btn btn-sm" onClick={handleCopy}>
-            {copied ? <Check size={13} /> : <Copy size={13} />}
-            <span>{copied ? 'OK' : 'Copy'}</span>
-          </button>
-        </div>
-      </footer>
     </div>
   );
 }
