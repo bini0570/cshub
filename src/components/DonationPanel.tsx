@@ -7,6 +7,7 @@ import {
   Copy,
   FileText,
   Image as ImageIcon,
+  Layers,
   Loader2,
   MessageSquare,
   Upload,
@@ -58,6 +59,16 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const verifySectionRef = useRef<HTMLElement | null>(null);
+  const accountsSectionRef = useRef<HTMLElement | null>(null);
+
+  const scrollTo = (el: HTMLElement | null) => {
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  const scrollToTiers = () => {
+    document.getElementById('live-tiers-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const copyAccountNumber = async (num: string, idx: number) => {
     try {
@@ -178,16 +189,19 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
 
   return (
     <div className="donation-stack">
-      {/* 1. Battery-Style Target Progress Bar */}
-      <section className="card battery-card" aria-label={dict.donationProgress}>
-        <div className="battery-top">
-          <div className="battery-amounts">
-            <span className="battery-raised mono">{formatNumber(cappedDisplay)}</span>
-            <span className="battery-of mono">
-              / {formatNumber(targetAmount)} {currency}
-            </span>
+      {/* 1. Finora-Style Deep Forest Emerald Hero Target & Battery Card */}
+      <section className="hero-target-card" aria-label={dict.donationProgress}>
+        <div className="hero-top">
+          <div>
+            <div className="hero-label">{dict.donationProgress}</div>
+            <div className="hero-amount-line">
+              <span className="hero-raised mono">{formatNumber(cappedDisplay)}</span>
+              <span className="hero-of mono">
+                / {formatNumber(targetAmount)} {currency}
+              </span>
+            </div>
           </div>
-          <span className="battery-pct mono">{formatPercent(pctClamped, 1)}</span>
+          <span className="hero-pct-badge mono">{formatPercent(pctClamped, 1)}</span>
         </div>
 
         <div
@@ -209,7 +223,7 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
           <div className="battery-cap" aria-hidden="true" />
         </div>
 
-        <div className="battery-foot mono">
+        <div className="hero-foot mono">
           <span>0</span>
           <span>
             {remaining > 0 ? `${formatNumber(remaining)} ${dict.left}` : dict.targetReached}
@@ -218,35 +232,91 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
         </div>
       </section>
 
-      {/* 2. Bank Accounts (1 to 3 cards directly under Target) */}
-      <section className="accounts-grid" aria-label={dict.bankAccounts}>
-        {accounts.map((acc, idx) => (
-          <div key={`${acc.accountNumber}-${idx}`} className="card account-card">
-            <div className="account-top">
-              <div className="account-bank-wrap">
-                <span className="account-icon">
-                  <Building2 size={15} />
-                </span>
-                <span className="account-bank">{acc.bankName}</span>
+      {/* 2. Finora Circular Quick-Action Buttons Row */}
+      <nav className="quick-actions" aria-label="Quick actions">
+        <button
+          type="button"
+          className={`quick-btn ${tab === 'sms' ? 'active' : ''}`}
+          onClick={() => {
+            setTab('sms');
+            setStatus(null);
+            scrollTo(verifySectionRef.current);
+          }}
+        >
+          <span className="quick-circle">
+            <MessageSquare size={20} />
+          </span>
+          <span>{dict.smsTab}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`quick-btn ${tab === 'upload' ? 'active' : ''}`}
+          onClick={() => {
+            setTab('upload');
+            setStatus(null);
+            scrollTo(verifySectionRef.current);
+          }}
+        >
+          <span className="quick-circle">
+            <Upload size={20} />
+          </span>
+          <span>{dict.uploadTab}</span>
+        </button>
+
+        <button
+          type="button"
+          className="quick-btn"
+          onClick={() => scrollTo(accountsSectionRef.current)}
+        >
+          <span className="quick-circle">
+            <Building2 size={20} />
+          </span>
+          <span>{dict.bankAccount}</span>
+        </button>
+
+        <button type="button" className="quick-btn" onClick={scrollToTiers}>
+          <span className="quick-circle">
+            <Layers size={20} />
+          </span>
+          <span>{dict.tiers}</span>
+        </button>
+      </nav>
+
+      {/* 3. Bank Accounts Cards (1 to 3) */}
+      <section ref={accountsSectionRef} aria-label={dict.bankAccounts} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="section-heading">
+          <span className="card-title">{dict.bankAccounts}</span>
+        </div>
+        <div className="accounts-grid">
+          {accounts.map((acc, idx) => (
+            <div key={`${acc.accountNumber}-${idx}`} className="card account-card">
+              <div className="account-top">
+                <div className="account-bank-wrap">
+                  <span className="account-icon">
+                    <Building2 size={17} />
+                  </span>
+                  <span className="account-bank">{acc.bankName}</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm account-copy-btn"
+                  onClick={() => copyAccountNumber(acc.accountNumber, idx)}
+                  aria-label={`${dict.copy} ${acc.bankName}`}
+                >
+                  {copiedIdx === idx ? <Check size={13} /> : <Copy size={13} />}
+                  <span>{copiedIdx === idx ? dict.copied : dict.copy}</span>
+                </button>
               </div>
-              <button
-                type="button"
-                className="btn btn-sm account-copy-btn"
-                onClick={() => copyAccountNumber(acc.accountNumber, idx)}
-                aria-label={`${dict.copy} ${acc.bankName}`}
-              >
-                {copiedIdx === idx ? <Check size={13} /> : <Copy size={13} />}
-                <span>{copiedIdx === idx ? dict.copied : dict.copy}</span>
-              </button>
+              <div className="account-holder">{acc.accountName}</div>
+              <div className="account-number mono">{acc.accountNumber}</div>
             </div>
-            <div className="account-holder">{acc.accountName}</div>
-            <div className="account-number mono">{acc.accountNumber}</div>
-          </div>
-        ))}
+          ))}
+        </div>
       </section>
 
-      {/* 3. SMS / Screenshot / PDF Verification Card */}
-      <section className="card verify-card">
+      {/* 4. SMS / Screenshot / PDF Verification Card */}
+      <section ref={verifySectionRef} className="card verify-card">
         <div className="seg verify-tabs" role="tablist" aria-label="Verify method">
           <button
             type="button"
@@ -364,8 +434,19 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
             {donations.slice(0, 5).map((d) => (
               <div key={d.id} className="recent-row">
                 <div className="recent-left">
-                  <span className="recent-provider">{d.provider}</span>
-                  <span className="recent-ref mono">{d.txRef}</span>
+                  <span className="recent-badge">
+                    {d.source === 'pdf' ? (
+                      <FileText size={15} />
+                    ) : d.source === 'image' ? (
+                      <ImageIcon size={15} />
+                    ) : (
+                      <MessageSquare size={15} />
+                    )}
+                  </span>
+                  <div className="recent-meta">
+                    <span className="recent-provider">{d.provider}</span>
+                    <span className="recent-ref mono">{d.txRef}</span>
+                  </div>
                 </div>
                 <span className="recent-amt mono">+{formatNumber(d.amount)}</span>
               </div>

@@ -552,56 +552,55 @@ export function App() {
           onSubmitDonation={handleSubmitDonation}
         />
 
-        {/* 4. Live Donation Tiers Table (No Risk, No Probability — starts at 0) */}
-        <section className="card tiers-card" aria-label={dict.tiers}>
+        {/* 5. Live Donation Tiers (Finora Category List — starts at 0) */}
+        <section id="live-tiers-section" className="card tiers-card" aria-label={dict.tiers}>
           <div className="card-head">
-            <span className="card-title" style={{ fontSize: 15 }}>
-              {dict.tiers}
-            </span>
-            <span className="sum-pill ok">
+            <span className="card-title">{dict.tiers}</span>
+            <span className="sum-pill">
               {formatNumber(liveTiers.totalDonors)} {dict.donors}
             </span>
           </div>
 
-          <div className="table-wrap">
-            <table className="t tiers-table">
-              <thead>
-                <tr>
-                  <th>{dict.amount}</th>
-                  <th className="num">{dict.donors}</th>
-                  <th className="num">{dict.revenue}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {liveTiers.rows.map((row) => {
-                  const shareWidth =
-                    row.revenue > 0 ? Math.max(2, Math.min(100, (row.revenue / maxRevenue) * 100)) : 0;
-                  return (
-                    <tr key={row.key} className={row.isOther ? 'other-tier-row' : ''}>
-                      <td className={`tier-amt ${row.isOther ? '' : 'mono'}`}>
+          <div className="tier-list">
+            <div className="tier-list-head">
+              <span>{dict.amount}</span>
+              <span className="num">{dict.donors}</span>
+              <span className="num">{dict.revenue}</span>
+            </div>
+
+            {liveTiers.rows.map((row, idx) => {
+              const shareWidth =
+                row.revenue > 0 ? Math.max(4, Math.min(100, (row.revenue / maxRevenue) * 100)) : 0;
+              const colorClass = row.isOther ? 'other' : `c${idx % 6}`;
+              const badgeText = row.isOther ? '+' : String(row.amount ?? '');
+              return (
+                <div key={row.key} className="tier-item">
+                  <div className="tier-item-left">
+                    <span className={`tier-dot ${colorClass}`} aria-hidden="true">
+                      {badgeText}
+                    </span>
+                    <div className="tier-item-info">
+                      <span className={`tier-item-name ${row.isOther ? 'other' : 'mono'}`}>
                         {row.isOther ? dict.other : formatNumber(row.amount ?? 0)}
-                      </td>
-                      <td className="num tier-num">{formatNumber(row.donors)}</td>
-                      <td className="num tier-rev">
-                        <div className="rev-cell">
-                          <span className="tier-num">{formatNumber(row.revenue)}</span>
-                          <span className="rev-bar-track" aria-hidden="true">
-                            <span className="rev-bar-fill" style={{ width: `${shareWidth}%` }} />
-                          </span>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-              <tfoot>
-                <tr className="tiers-total-row">
-                  <td>{dict.total}</td>
-                  <td className="num">{formatNumber(liveTiers.totalDonors)}</td>
-                  <td className="num tier-total-rev">{formatNumber(liveTiers.totalRevenue)}</td>
-                </tr>
-              </tfoot>
-            </table>
+                      </span>
+                      <span className="tier-bar-track" aria-hidden="true">
+                        <span className="tier-bar-fill" style={{ width: `${shareWidth}%` }} />
+                      </span>
+                    </div>
+                  </div>
+                  <span className="tier-item-donors mono">{formatNumber(row.donors)}</span>
+                  <span className="tier-item-rev mono">{formatNumber(row.revenue)}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="tiers-total-strip">
+            <span>{dict.total}</span>
+            <span className="num mono">{formatNumber(liveTiers.totalDonors)}</span>
+            <span className="num mono tiers-total-rev">
+              {formatNumber(liveTiers.totalRevenue)}
+            </span>
           </div>
         </section>
       </div>

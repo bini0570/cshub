@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="FundFlow is a Monte Carlo probability-based fundraising and donation simulation calculator. Plan targets, model donor conversion, adjust risk skew, and analyze scenarios."
+      content="FundFlow — simple, transparent fundraising and donation tracker with live target progress, bank accounts, and receipt verification."
     />
     <meta name="color-scheme" content="light dark" />
     <script>
@@ -13,19 +13,19 @@
         try {
           var stored = localStorage.getItem('fundflow-color-scheme');
           var meta = document.querySelector('meta[name="color-scheme"]');
-          if (meta) meta.content = stored || 'dark';
+          if (meta) meta.content = stored || 'light';
         } catch (e) {}
       })();
     </script>
-    <meta name="theme-color" content="#070d19" />
+    <meta name="theme-color" content="#0b6649" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="FundFlow" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>FundFlow — Smart Donation Simulator</title>
+    <title>FundFlow — Donation Tracker</title>
   </head>
   <body>
     <div id="root"></div>

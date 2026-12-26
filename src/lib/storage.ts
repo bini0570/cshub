@@ -49,9 +49,9 @@ export function saveLocalDonations(list: VerifiedDonation[]): void {
 export function loadTheme(): ThemePreference {
   try {
     const val = localStorage.getItem(KEYS.theme);
-    return val === 'light' ? 'light' : 'dark';
+    return val === 'dark' ? 'dark' : 'light';
   } catch {
-    return 'dark';
+    return 'light';
   }
 }
 
