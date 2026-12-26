@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fundflow-v1';
+const CACHE_NAME = 'fundflow-v2';
 const PRECACHE_URLS = [
   '/',
   '/index.html',

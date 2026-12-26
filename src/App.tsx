@@ -38,7 +38,6 @@ import {
   DonorsByTierChart,
   ProbabilityDistributionChart,
   RevenueByTierChart,
-  SimulationHistogramChart,
 } from './components/Charts';
 
 export function App() {
@@ -58,7 +57,6 @@ export function App() {
   // Simple UI toggles
   const [tierTab, setTierTab] = useState<'prob' | 'donors' | 'rev'>('prob');
   const [showInputs, setShowInputs] = useState(false);
-  const [showTiers, setShowTiers] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const dict = t(lang);
@@ -207,7 +205,6 @@ export function App() {
     setConvStr('');
     setSetupError('');
     setShowInputs(false);
-    setShowTiers(false);
   };
 
   const handleCopy = async () => {
@@ -568,25 +565,30 @@ export function App() {
         <div className={`progress-fill ${fillCls}`} style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
       </div>
 
-      {/* 2 Clean Charts */}
-      <section className="charts-grid">
-        <div className="card">
-          <div className="card-head">
-            <span className="card-title">{dict.outcomes}</span>
-            <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-              {formatCompactCurrency(summary.p10, '')} – {formatCompactCurrency(summary.p90, config.currency)}
+      {/* Main Tiers Card (Chart + Table) */}
+      <section className="card" aria-label={dict.tierView}>
+        <div className="card-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="card-title">
+              {dict.tierView} ({config.tiers.length})
+            </span>
+            <span
+              className="mono"
+              style={{
+                fontSize: 11.5,
+                fontWeight: 600,
+                color: sumOk ? 'var(--accent-text)' : 'var(--danger-text)',
+              }}
+            >
+              {formatPercent(probSum, 1)}
             </span>
           </div>
-          <SimulationHistogramChart
-            bins={summary.histogram}
-            target={config.targetAmount}
-            currency={config.currency}
-          />
-        </div>
-
-        <div className="card">
-          <div className="card-head">
-            <span className="card-title">{dict.tierView}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {!sumOk && (
+              <button type="button" className="btn btn-sm" onClick={handleNormalize}>
+                {dict.normalize}
+              </button>
+            )}
             <div className="seg">
               <button
                 type="button"
@@ -611,15 +613,70 @@ export function App() {
               </button>
             </div>
           </div>
-          {tierTab === 'prob' && (
-            <ProbabilityDistributionChart tiers={summary.tierBreakdown} currency={config.currency} />
-          )}
-          {tierTab === 'donors' && (
-            <DonorsByTierChart tiers={summary.tierBreakdown} currency={config.currency} />
-          )}
-          {tierTab === 'rev' && (
-            <RevenueByTierChart tiers={summary.tierBreakdown} currency={config.currency} />
-          )}
+        </div>
+
+        {tierTab === 'prob' && (
+          <ProbabilityDistributionChart tiers={summary.tierBreakdown} currency={config.currency} />
+        )}
+        {tierTab === 'donors' && (
+          <DonorsByTierChart tiers={summary.tierBreakdown} currency={config.currency} />
+        )}
+        {tierTab === 'rev' && (
+          <RevenueByTierChart tiers={summary.tierBreakdown} currency={config.currency} />
+        )}
+
+        <div className="table-wrap">
+          <table className="t">
+            <thead>
+              <tr>
+                <th>{dict.amount}</th>
+                <th className="col-hide-sm">{dict.risk}</th>
+                <th className="num">{dict.prob}</th>
+                <th className="num">{dict.donors}</th>
+                <th className="num">{dict.revenue}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {config.tiers.map((tier, idx) => {
+                const bd = summary.tierBreakdown[idx];
+                return (
+                  <tr key={tier.id}>
+                    <td className="mono" style={{ fontWeight: 600 }}>
+                      {formatNumber(tier.amount)}
+                    </td>
+                    <td className="col-hide-sm" style={{ width: 180 }}>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={0.1}
+                        value={tier.probability}
+                        onChange={(e) => handleTierProb(tier.id, Number(e.target.value))}
+                        className="ff-slider"
+                        style={{ '--slider-progress': `${tier.probability}%` } as React.CSSProperties}
+                        aria-label={`${tier.amount} probability`}
+                      />
+                    </td>
+                    <td className="num">
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={0.1}
+                        className="input mini-input"
+                        style={{ width: 68, textAlign: 'end' }}
+                        value={tier.probability}
+                        onChange={(e) => handleTierProb(tier.id, Number(e.target.value))}
+                        aria-label={`${tier.amount} %`}
+                      />
+                    </td>
+                    <td className="num">{bd ? formatNumber(bd.expectedDonors) : '0'}</td>
+                    <td className="num">{bd ? formatCompactCurrency(bd.expectedRevenue, config.currency) : '0'}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       </section>
 
@@ -704,106 +761,6 @@ export function App() {
                 }}
               />
             </div>
-          </div>
-        )}
-      </section>
-
-      {/* Collapsible Tier Table */}
-      <section className="card" style={{ padding: '12px 14px' }}>
-        <div className="card-head">
-          <button
-            type="button"
-            onClick={() => setShowTiers((v) => !v)}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              background: 'none',
-              border: 0,
-              cursor: 'pointer',
-              padding: 0,
-              flex: 1,
-              textAlign: 'start',
-            }}
-          >
-            <span className="card-title">
-              {dict.tierView} ({config.tiers.length})
-            </span>
-            <span className="mono" style={{ fontSize: 11.5, color: sumOk ? 'var(--accent-text)' : 'var(--danger-text)' }}>
-              {formatPercent(probSum, 1)}
-            </span>
-          </button>
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            {!sumOk && (
-              <button type="button" className="btn btn-sm" onClick={handleNormalize}>
-                {dict.normalize}
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn btn-icon"
-              style={{ width: 28, height: 28 }}
-              onClick={() => setShowTiers((v) => !v)}
-              aria-label="Toggle tier table"
-            >
-              {showTiers ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-            </button>
-          </div>
-        </div>
-
-        {showTiers && (
-          <div className="table-wrap">
-            <table className="t">
-              <thead>
-                <tr>
-                  <th>{dict.amount}</th>
-                  <th className="col-hide-sm">{dict.risk}</th>
-                  <th className="num">{dict.prob}</th>
-                  <th className="num">{dict.donors}</th>
-                  <th className="num">{dict.revenue}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {config.tiers.map((tier, idx) => {
-                  const bd = summary.tierBreakdown[idx];
-                  return (
-                    <tr key={tier.id}>
-                      <td className="mono" style={{ fontWeight: 600 }}>
-                        {formatNumber(tier.amount)}
-                      </td>
-                      <td className="col-hide-sm" style={{ width: 160 }}>
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          step={0.1}
-                          value={tier.probability}
-                          onChange={(e) => handleTierProb(tier.id, Number(e.target.value))}
-                          className="ff-slider"
-                          style={{ '--slider-progress': `${tier.probability}%` } as React.CSSProperties}
-                          aria-label={`${tier.amount} probability`}
-                        />
-                      </td>
-                      <td className="num">
-                        <input
-                          type="number"
-                          min={0}
-                          max={100}
-                          step={0.1}
-                          className="input mini-input"
-                          style={{ width: 68, textAlign: 'end' }}
-                          value={tier.probability}
-                          onChange={(e) => handleTierProb(tier.id, Number(e.target.value))}
-                          aria-label={`${tier.amount} %`}
-                        />
-                      </td>
-                      <td className="num">{bd ? formatNumber(bd.expectedDonors) : '0'}</td>
-                      <td className="num">{bd ? formatCompactCurrency(bd.expectedRevenue, config.currency) : '0'}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
           </div>
         )}
       </section>
