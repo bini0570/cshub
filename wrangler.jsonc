@@ -1,5 +1,5 @@
 {
-  "name": "cshub",
+  "name": "fundflow",
   "main": "worker/index.js",
   "compatibility_date": "2026-12-01",
   "assets": {
@@ -7,15 +7,11 @@
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
-  }
-  // Attach your D1 database in the Cloudflare dashboard:
-  // Worker -> Settings -> Bindings -> Add -> D1 database (Binding name: DB)
-  // Or uncomment and fill in your real IDs below:
-  // "d1_databases": [
-  //   {
-  //     "binding": "DB",
-  //     "database_name": "your-database-name",
-  //     "database_id": "your-database-id"
-  //   }
-  // ]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_id": "6b3c87f4-2d5d-4270-ad18-83cc9d0f11a1"
+    }
+  ]
 }
