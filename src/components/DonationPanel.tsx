@@ -15,9 +15,9 @@ import {
 import type { BankAccount, Language, VerifiedDonation } from '../types';
 import { formatNumber, formatPercent } from '../lib/format';
 import {
+  computeFileHash,
   extractTextFromImage,
   extractTextFromPdf,
-  parseReceiptText,
 } from '../lib/receiptParser';
 import { t } from '../i18n';
 
@@ -29,13 +29,17 @@ interface DonationPanelProps {
   donations: VerifiedDonation[];
   lang: Language;
   onSubmitDonation: (entry: {
-    amount: number;
-    txRef: string;
-    provider: string;
+    rawText: string;
     source: 'sms' | 'image' | 'pdf';
-    rawExcerpt: string;
-  }) => Promise<{ ok: true } | { ok: false; duplicate: boolean; error?: string }>;
+    fileHash?: string;
+  }) => Promise<
+    | { ok: true; amount: number; provider: string }
+    | { ok: false; kind: 'wrong' | 'conn' }
+  >;
 }
+
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MIN_UPLOAD_BYTES = 1024;
 
 export const DonationPanel: React.FC<DonationPanelProps> = ({
   targetAmount,
@@ -88,28 +92,23 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
   const handleVerifySms = async (e: React.FormEvent) => {
     e.preventDefault();
     setStatus(null);
-    if (!smsText.trim()) {
-      setStatus({ kind: 'err', text: dict.smsEmptyErr });
+    const trimmed = smsText.trim();
+    if (!trimmed) {
+      setStatus({ kind: 'err', text: dict.wrongTx });
       return;
     }
 
     setVerifying(true);
     try {
-      const parsed = parseReceiptText(smsText);
-      if (!parsed) {
-        setStatus({ kind: 'err', text: dict.noAmountErr });
-        return;
-      }
-
-      const saved = await onSubmitDonation({
-        ...parsed,
+      const res = await onSubmitDonation({
+        rawText: trimmed,
         source: 'sms',
       });
 
-      if (!saved.ok) {
+      if (!res.ok) {
         setStatus({
           kind: 'err',
-          text: saved.duplicate ? dict.duplicateErr : saved.error || dict.scanErr,
+          text: res.kind === 'conn' ? dict.connErr : dict.wrongTx,
         });
         return;
       }
@@ -117,8 +116,10 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
       setSmsText('');
       setStatus({
         kind: 'ok',
-        text: `+${formatNumber(parsed.amount)} ${currency} · ${parsed.provider} (${parsed.txRef})`,
+        text: `${dict.verified} · +${formatNumber(res.amount)} ${currency}`,
       });
+    } catch {
+      setStatus({ kind: 'err', text: dict.connErr });
     } finally {
       setVerifying(false);
     }
@@ -128,7 +129,7 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
     e.preventDefault();
     setStatus(null);
     if (!selectedFile) {
-      setStatus({ kind: 'err', text: dict.fileEmptyErr });
+      setStatus({ kind: 'err', text: dict.wrongTx });
       return;
     }
 
@@ -137,33 +138,40 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
       selectedFile.name.toLowerCase().endsWith('.pdf');
     const isImage = selectedFile.type.startsWith('image/');
 
-    if (!isPdf && !isImage) {
-      setStatus({ kind: 'err', text: dict.fileTypeErr });
+    if (
+      (!isPdf && !isImage) ||
+      selectedFile.size < MIN_UPLOAD_BYTES ||
+      selectedFile.size > MAX_UPLOAD_BYTES
+    ) {
+      setStatus({ kind: 'err', text: dict.wrongTx });
       return;
     }
 
     setVerifying(true);
     setScanPct(5);
     try {
-      const text = isPdf
-        ? await extractTextFromPdf(selectedFile, setScanPct)
-        : await extractTextFromImage(selectedFile, setScanPct);
+      const [fileHash, text] = await Promise.all([
+        computeFileHash(selectedFile),
+        isPdf
+          ? extractTextFromPdf(selectedFile, setScanPct)
+          : extractTextFromImage(selectedFile, setScanPct),
+      ]);
 
-      const parsed = parseReceiptText(text);
-      if (!parsed) {
-        setStatus({ kind: 'err', text: dict.noAmountErr });
+      if (!text.trim()) {
+        setStatus({ kind: 'err', text: dict.wrongTx });
         return;
       }
 
-      const saved = await onSubmitDonation({
-        ...parsed,
+      const res = await onSubmitDonation({
+        rawText: text,
         source: isPdf ? 'pdf' : 'image',
+        fileHash,
       });
 
-      if (!saved.ok) {
+      if (!res.ok) {
         setStatus({
           kind: 'err',
-          text: saved.duplicate ? dict.duplicateErr : saved.error || dict.scanErr,
+          text: res.kind === 'conn' ? dict.connErr : dict.wrongTx,
         });
         return;
       }
@@ -172,10 +180,10 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
       if (fileInputRef.current) fileInputRef.current.value = '';
       setStatus({
         kind: 'ok',
-        text: `+${formatNumber(parsed.amount)} ${currency} · ${parsed.provider} (${parsed.txRef})`,
+        text: `${dict.verified} · +${formatNumber(res.amount)} ${currency}`,
       });
     } catch {
-      setStatus({ kind: 'err', text: dict.scanErr });
+      setStatus({ kind: 'err', text: dict.wrongTx });
     } finally {
       setVerifying(false);
       setScanPct(0);

@@ -1,3 +1,5 @@
+import { verifyTransaction } from './verify.js';
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -6,6 +8,18 @@ function json(data, status = 200) {
       'Cache-Control': 'no-store',
     },
   });
+}
+
+function wrongTx() {
+  return json({ ok: false, error: 'Wrong transaction' }, 422);
+}
+
+async function addColumnIfMissing(db, sql) {
+  try {
+    await db.prepare(sql).run();
+  } catch {
+    // Column already exists
+  }
 }
 
 async function ensureTables(db) {
@@ -31,8 +45,24 @@ async function ensureTables(db) {
         provider TEXT NOT NULL DEFAULT 'Unknown',
         source TEXT NOT NULL DEFAULT 'sms',
         raw_excerpt TEXT,
+        content_hash TEXT,
+        file_hash TEXT,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       )`
+    )
+    .run();
+
+  // Safe migrations for databases created before hash columns existed
+  await addColumnIfMissing(db, 'ALTER TABLE donations ADD COLUMN content_hash TEXT');
+  await addColumnIfMissing(db, 'ALTER TABLE donations ADD COLUMN file_hash TEXT');
+  await db
+    .prepare(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_donations_content_hash ON donations (content_hash) WHERE content_hash IS NOT NULL'
+    )
+    .run();
+  await db
+    .prepare(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_donations_file_hash ON donations (file_hash) WHERE file_hash IS NOT NULL'
     )
     .run();
 }
@@ -182,10 +212,10 @@ export default {
       return json({ error: 'Method not allowed' }, 405);
     }
 
-    // Verified donations API backed by D1 binding "DB"
+    // Verified donations API — all checking executes silently on the server
     if (url.pathname === '/api/donations') {
       if (!env.DB) {
-        return json({ error: 'D1 database binding "DB" is not attached yet.' }, 503);
+        return json({ error: 'Service unavailable.' }, 503);
       }
 
       if (request.method === 'GET') {
@@ -202,52 +232,82 @@ export default {
 
       if (request.method === 'POST') {
         try {
+          const contentLen = Number(request.headers.get('content-length') || 0);
+          if (contentLen > 24_000) {
+            return wrongTx();
+          }
+
           const body = await request.json();
-          const amount = Math.round(Number(body?.amount));
-          const txRef = String(body?.txRef ?? '').trim().slice(0, 120);
-          const provider = String(body?.provider ?? 'Unknown').trim().slice(0, 40) || 'Unknown';
-          const source = ['sms', 'image', 'pdf'].includes(body?.source) ? body.source : 'sms';
-          const rawExcerpt = String(body?.rawExcerpt ?? '').trim().slice(0, 240);
+          const rawText = typeof body?.rawText === 'string' ? body.rawText : '';
+          const source = ['sms', 'image', 'pdf'].includes(body?.source) ? body.source : null;
+          const fileHashRaw = typeof body?.fileHash === 'string' ? body.fileHash.trim().toLowerCase() : '';
+          const fileHash = /^[a-f0-9]{64}$/.test(fileHashRaw) ? fileHashRaw : null;
 
-          if (!Number.isFinite(amount) || amount <= 0 || amount > 100_000_000) {
-            return json({ error: 'Invalid donation amount.', code: 'INVALID_AMOUNT' }, 400);
-          }
-          if (!txRef || txRef.length < 4) {
-            return json({ error: 'Missing transaction reference.', code: 'MISSING_REF' }, 400);
+          if (!source || !rawText) {
+            return wrongTx();
           }
 
-          await ensureTables(env.DB);
+          const campaign = await getCampaign(env.DB);
+          if (!campaign || !campaign.accounts || campaign.accounts.length === 0) {
+            return wrongTx();
+          }
 
-          const existing = await env.DB.prepare(
-            'SELECT id FROM donations WHERE tx_ref = ?1 LIMIT 1'
+          // Run full silent multi-layer server verification (never trusts client amount/ref/provider)
+          const verified = await verifyTransaction({
+            rawText,
+            source,
+            accounts: campaign.accounts,
+          });
+
+          if (!verified.ok) {
+            return wrongTx();
+          }
+
+          // Multi-key duplicate check: tx_ref, canonical content_hash, and uploaded file_hash
+          const dup = await env.DB.prepare(
+            `SELECT id FROM donations
+             WHERE tx_ref = ?1
+                OR (content_hash IS NOT NULL AND content_hash = ?2)
+                OR (?3 IS NOT NULL AND file_hash IS NOT NULL AND file_hash = ?3)
+             LIMIT 1`
           )
-            .bind(txRef)
+            .bind(verified.txRef, verified.contentHash, fileHash)
             .first();
 
-          if (existing) {
-            return json(
-              { error: 'Duplicate transaction reference.', code: 'DUPLICATE' },
-              409
-            );
+          if (dup) {
+            return wrongTx();
           }
 
           await env.DB.prepare(
-            'INSERT INTO donations (tx_ref, amount, provider, source, raw_excerpt) VALUES (?1, ?2, ?3, ?4, ?5)'
+            `INSERT INTO donations (tx_ref, amount, provider, source, raw_excerpt, content_hash, file_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
           )
-            .bind(txRef, amount, provider, source, rawExcerpt)
+            .bind(
+              verified.txRef,
+              verified.amount,
+              verified.provider,
+              source,
+              verified.rawExcerpt,
+              verified.contentHash,
+              fileHash
+            )
             .run();
 
           const snapshot = await getDonationsSnapshot(env.DB);
-          return json({ ok: true, ...snapshot }, 201);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Failed to save donation';
-          if (msg.toLowerCase().includes('unique')) {
-            return json(
-              { error: 'Duplicate transaction reference.', code: 'DUPLICATE' },
-              409
-            );
-          }
-          return json({ error: msg }, 500);
+          return json(
+            {
+              ok: true,
+              verified: true,
+              amount: verified.amount,
+              provider: verified.provider,
+              txRef: verified.txRef,
+              ...snapshot,
+            },
+            201
+          );
+        } catch {
+          // Uniform opaque failure response — never leak internal validation or SQL details
+          return wrongTx();
         }
       }
 

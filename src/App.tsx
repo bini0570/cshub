@@ -248,58 +248,57 @@ export function App() {
   };
 
   const handleSubmitDonation = async (entry: {
-    amount: number;
-    txRef: string;
-    provider: string;
+    rawText: string;
     source: 'sms' | 'image' | 'pdf';
-    rawExcerpt: string;
-  }): Promise<{ ok: true } | { ok: false; duplicate: boolean; error?: string }> => {
-    if (useServer) {
+    fileHash?: string;
+  }): Promise<
+    | { ok: true; amount: number; provider: string }
+    | { ok: false; kind: 'wrong' | 'conn' }
+  > => {
+    try {
       const res = await fetch('/api/donations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(entry),
       });
-      if (res.status === 409) {
-        return { ok: false, duplicate: true };
-      }
-      if (res.ok) {
-        const data = (await res.json()) as {
-          total?: number;
-          donations?: VerifiedDonation[];
-          tierGroups?: TierGroup[];
-        };
-        const list = Array.isArray(data.donations) ? data.donations : [];
-        const groups = Array.isArray(data.tierGroups)
-          ? data.tierGroups
-          : groupDonationsLocally(list);
-        setCollected(Number(data.total ?? 0));
-        setDonations(list);
-        setTierGroups(groups);
-        return { ok: true };
-      }
-      return { ok: false, duplicate: false, error: dict.scanErr };
-    }
 
-    // LocalStorage fallback
-    const local = loadLocalDonations();
-    if (local.some((d) => d.txRef === entry.txRef)) {
-      return { ok: false, duplicate: true };
+      if (!res.ok) {
+        return { ok: false, kind: res.status >= 500 ? 'conn' : 'wrong' };
+      }
+
+      const data = (await res.json()) as {
+        ok?: boolean;
+        verified?: boolean;
+        amount?: number;
+        provider?: string;
+        total?: number;
+        donations?: VerifiedDonation[];
+        tierGroups?: TierGroup[];
+      };
+
+      if (!data.ok || !data.verified || !data.amount) {
+        return { ok: false, kind: 'wrong' };
+      }
+
+      const list = Array.isArray(data.donations) ? data.donations : [];
+      const groups = Array.isArray(data.tierGroups)
+        ? data.tierGroups
+        : groupDonationsLocally(list);
+
+      setUseServer(true);
+      setCollected(Number(data.total ?? 0));
+      setDonations(list);
+      setTierGroups(groups);
+      saveLocalDonations(list);
+
+      return {
+        ok: true,
+        amount: Number(data.amount),
+        provider: String(data.provider ?? ''),
+      };
+    } catch {
+      return { ok: false, kind: 'conn' };
     }
-    const item: VerifiedDonation = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      txRef: entry.txRef,
-      amount: entry.amount,
-      provider: entry.provider,
-      source: entry.source,
-      createdAt: new Date().toISOString(),
-    };
-    const next = [item, ...local];
-    saveLocalDonations(next);
-    setDonations(next.slice(0, 20));
-    setTierGroups(groupDonationsLocally(next));
-    setCollected(next.reduce((s, d) => s + d.amount, 0));
-    return { ok: true };
   };
 
   const renderHeaderControls = (showSetupBtn: boolean) => (
