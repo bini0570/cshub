@@ -13,5 +13,8 @@
       "binding": "DB",
       "database_id": "6b3c87f4-2d5d-4270-ad18-83cc9d0f11a1"
     }
-  ]
+  ],
+  "observability": {
+    "enabled": true
+  }
 }

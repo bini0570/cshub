@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { RefreshCw } from 'lucide-react';
 import type { Language } from '../types';
 import { t } from '../i18n';
@@ -20,24 +20,60 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   lang,
   onUpdate,
 }) => {
-  if (!visible) return null;
   const dict = t(lang);
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const actionBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (visible && !dialog.open) {
+      dialog.showModal();
+      const raf = requestAnimationFrame(() => actionBtnRef.current?.focus());
+      return () => cancelAnimationFrame(raf);
+    } else if (!visible && dialog.open) {
+      dialog.close();
+    }
+  }, [visible]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const handleCancel = (e: Event) => {
+      e.preventDefault();
+    };
+    const handleClose = () => {
+      // Guard against Safari / repeated-Esc dismissal bypassing mandatory update lock
+      if (visible && !dialog.open) {
+        dialog.showModal();
+      }
+    };
+    dialog.addEventListener('cancel', handleCancel);
+    dialog.addEventListener('close', handleClose);
+    return () => {
+      dialog.removeEventListener('cancel', handleCancel);
+      dialog.removeEventListener('close', handleClose);
+    };
+  }, [visible]);
 
   return (
-    <div
-      className="update-backdrop"
-      role="alertdialog"
-      aria-modal="true"
-      aria-labelledby="update-modal-title"
+    <dialog
+      ref={dialogRef}
+      className="ff-dialog update-dialog"
+      aria-labelledby={titleId}
+      {...({ closedby: 'none' } as Record<string, unknown>)}
     >
       <div className="update-card">
         <div className="update-icon">
           <RefreshCw size={22} className={isUpdating ? 'spin' : ''} />
         </div>
 
-        <h2 id="update-modal-title" className="update-title">
+        <h1 id={titleId} className="update-title">
           {isUpdating ? dict.updating : dict.updateAvailable}
-        </h2>
+        </h1>
 
         {isUpdating ? (
           <div className="update-progress-wrap">
@@ -45,6 +81,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             <div
               className="update-track"
               role="progressbar"
+              aria-label={dict.updating}
               aria-valuenow={progress}
               aria-valuemin={0}
               aria-valuemax={100}
@@ -54,8 +91,13 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
           </div>
         ) : (
           <>
-            {error && <div className="err-msg">{dict.updateError}</div>}
+            {error && (
+              <div className="err-msg" role="alert">
+                {dict.updateError}
+              </div>
+            )}
             <button
+              ref={actionBtnRef}
               type="button"
               className="btn btn-primary update-btn"
               onClick={onUpdate}
@@ -65,6 +107,6 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
           </>
         )}
       </div>
-    </div>
+    </dialog>
   );
 };

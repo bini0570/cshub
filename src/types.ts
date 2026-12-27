@@ -15,15 +15,6 @@ export interface CampaignConfig {
   currency: string;
 }
 
-export interface VerifiedDonation {
-  id: string | number;
-  txRef: string;
-  amount: number;
-  provider: string;
-  source: 'sms' | 'image' | 'pdf';
-  createdAt: string;
-}
-
 export interface TierGroup {
   amount: number;
   donors: number;

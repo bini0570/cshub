@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Loader2,
   MonitorDown,
@@ -15,12 +15,11 @@ import type {
   Language,
   ThemePreference,
   TierGroup,
-  VerifiedDonation,
 } from './types';
 import {
   buildLiveTierRows,
   FIXED_TIERS,
-  groupDonationsLocally,
+  getTierKeyForAmount,
   MAX_DONATION,
   MIN_DONATION,
 } from './lib/tiers';
@@ -28,11 +27,11 @@ import { formatNumber } from './lib/format';
 import {
   loadLanguage,
   loadLocalCampaign,
-  loadLocalDonations,
+  loadLocalTierSnapshot,
   loadTheme,
   saveLanguage,
   saveLocalCampaign,
-  saveLocalDonations,
+  saveLocalTierSnapshot,
   saveTheme,
 } from './lib/storage';
 import { useInstallPrompt } from './lib/useInstallPrompt';
@@ -41,7 +40,19 @@ import { UpdateModal } from './components/UpdateModal';
 import { DonationPanel } from './components/DonationPanel';
 import { t } from './i18n';
 
-const EMPTY_ACCOUNT: BankAccount = { bankName: '', accountName: '', accountNumber: '' };
+interface AccountSlot extends BankAccount {
+  id: string;
+}
+
+let nextSlotCounter = 1;
+function makeSlot(acc?: Partial<BankAccount>): AccountSlot {
+  return {
+    id: `slot-${nextSlotCounter++}`,
+    bankName: acc?.bankName ?? '',
+    accountName: acc?.accountName ?? '',
+    accountNumber: acc?.accountNumber ?? '',
+  };
+}
 
 export function App() {
   const [lang, setLang] = useState<Language>(() => loadLanguage());
@@ -52,14 +63,16 @@ export function App() {
   const [campaign, setCampaign] = useState<CampaignConfig | null>(null);
   const [editingSetup, setEditingSetup] = useState(false);
 
-  // Live verified donations state (starts at all zeros)
+  // Live verified aggregate state (starts at all zeros)
   const [collected, setCollected] = useState(0);
-  const [donations, setDonations] = useState<VerifiedDonation[]>([]);
   const [tierGroups, setTierGroups] = useState<TierGroup[]>([]);
+  const [pulseKey, setPulseKey] = useState(0);
+  const [highlightedTier, setHighlightedTier] = useState<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
 
-  // Setup form state
+  // Setup form state with stable React keys
   const [targetStr, setTargetStr] = useState('');
-  const [accounts, setAccounts] = useState<BankAccount[]>([{ ...EMPTY_ACCOUNT }]);
+  const [accounts, setAccounts] = useState<AccountSlot[]>(() => [makeSlot()]);
   const [savingSetup, setSavingSetup] = useState(false);
   const [setupError, setSetupError] = useState('');
 
@@ -73,9 +86,18 @@ export function App() {
 
   useEffect(() => {
     saveLanguage(lang);
+    document.documentElement.lang = lang;
   }, [lang]);
 
-  // Initial load from Cloudflare D1 API (falls back seamlessly to localStorage)
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Initial load from Cloudflare D1 API (falls back seamlessly to localStorage when offline/unbound)
   useEffect(() => {
     let active = true;
     const loadAll = async () => {
@@ -98,14 +120,17 @@ export function App() {
           };
           const donData = (await donRes.json()) as {
             total?: number;
-            donations?: VerifiedDonation[];
             tierGroups?: TierGroup[];
           };
 
           if (!active) return;
           setUseServer(true);
 
-          if (campData.campaign && campData.campaign.targetAmount > 0 && campData.campaign.accounts?.length > 0) {
+          if (
+            campData.campaign &&
+            campData.campaign.targetAmount > 0 &&
+            campData.campaign.accounts?.length > 0
+          ) {
             const loaded: CampaignConfig = {
               targetAmount: campData.campaign.targetAmount,
               minDonation: MIN_DONATION,
@@ -117,13 +142,11 @@ export function App() {
             saveLocalCampaign(loaded);
           }
 
-          const list = Array.isArray(donData.donations) ? donData.donations : [];
-          const groups = Array.isArray(donData.tierGroups)
-            ? donData.tierGroups
-            : groupDonationsLocally(list);
-          setDonations(list);
+          const groups = Array.isArray(donData.tierGroups) ? donData.tierGroups : [];
+          const total = Number(donData.total ?? 0);
           setTierGroups(groups);
-          setCollected(Number(donData.total ?? 0));
+          setCollected(total);
+          saveLocalTierSnapshot(total, groups);
         }
       } catch {
         // Fallback below
@@ -132,10 +155,9 @@ export function App() {
       if (!serverReachable && active) {
         const localCamp = loadLocalCampaign();
         if (localCamp) setCampaign(localCamp);
-        const localDons = loadLocalDonations();
-        setDonations(localDons);
-        setTierGroups(groupDonationsLocally(localDons));
-        setCollected(localDons.reduce((s, d) => s + d.amount, 0));
+        const snap = loadLocalTierSnapshot();
+        setTierGroups(snap.tierGroups);
+        setCollected(snap.total);
       }
 
       if (active) setLoading(false);
@@ -155,32 +177,37 @@ export function App() {
     [liveTiers]
   );
 
+  const targetPreviewNum = Number(targetStr);
+  const showTargetPreview =
+    targetStr.trim().length >= 4 && Number.isFinite(targetPreviewNum) && targetPreviewNum > 0;
+
   const openSetup = () => {
     if (campaign) {
       setTargetStr(String(campaign.targetAmount));
       setAccounts(
         campaign.accounts.length > 0
-          ? campaign.accounts.slice(0, 3).map((a) => ({ ...a }))
-          : [{ ...EMPTY_ACCOUNT }]
+          ? campaign.accounts.slice(0, 3).map((a) => makeSlot(a))
+          : [makeSlot()]
       );
     } else {
       setTargetStr('');
-      setAccounts([{ ...EMPTY_ACCOUNT }]);
+      setAccounts([makeSlot()]);
     }
     setSetupError('');
     setEditingSetup(true);
   };
 
-  const updateAccountField = (idx: number, field: keyof BankAccount, value: string) => {
-    setAccounts((prev) => prev.map((a, i) => (i === idx ? { ...a, [field]: value } : a)));
+  const updateAccountField = (id: string, field: keyof BankAccount, value: string) => {
+    setAccounts((prev) => prev.map((a) => (a.id === id ? { ...a, [field]: value } : a)));
+    if (setupError) setSetupError('');
   };
 
   const addAccountSlot = () => {
-    setAccounts((prev) => (prev.length >= 3 ? prev : [...prev, { ...EMPTY_ACCOUNT }]));
+    setAccounts((prev) => (prev.length >= 3 ? prev : [...prev, makeSlot()]));
   };
 
-  const removeAccountSlot = (idx: number) => {
-    setAccounts((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== idx)));
+  const removeAccountSlot = (id: string) => {
+    setAccounts((prev) => (prev.length <= 1 ? prev : prev.filter((a) => a.id !== id)));
   };
 
   const handleSaveSetup = async (e: React.FormEvent) => {
@@ -192,14 +219,14 @@ export function App() {
       return;
     }
 
-    const cleanedAccounts = accounts
+    const cleanedAccounts: BankAccount[] = accounts
       .slice(0, 3)
       .map((a) => ({
         bankName: a.bankName.trim(),
         accountName: a.accountName.trim(),
         accountNumber: a.accountNumber.trim(),
       }))
-      .filter((a) => a.bankName && a.accountName && a.accountNumber);
+      .filter((a) => a.bankName.length >= 2 && a.accountName.length >= 3 && a.accountNumber.replace(/\D/g, '').length >= 4);
 
     if (cleanedAccounts.length === 0) {
       setSetupError(dict.accountErr);
@@ -216,29 +243,37 @@ export function App() {
 
     setSavingSetup(true);
     try {
-      if (useServer) {
-        const res = await fetch('/api/campaign', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(nextCampaign),
-        });
-        if (!res.ok) {
-          setSetupError(dict.saveErr);
-          return;
-        }
+      const res = await fetch('/api/campaign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextCampaign),
+      });
+
+      if (res.ok) {
         const data = (await res.json()) as { campaign?: CampaignConfig };
         const saved: CampaignConfig = data.campaign
           ? { ...data.campaign, currency: 'ETB' }
           : nextCampaign;
+        setUseServer(true);
         setCampaign(saved);
         saveLocalCampaign(saved);
-      } else {
+        setEditingSetup(false);
+        return;
+      }
+
+      if (res.status === 503 && !useServer) {
         setCampaign(nextCampaign);
         saveLocalCampaign(nextCampaign);
+        setEditingSetup(false);
+        return;
       }
-      setEditingSetup(false);
+
+      setSetupError(dict.saveErr);
     } catch {
-      // Offline fallback save
+      if (useServer) {
+        setSetupError(dict.connErr);
+        return;
+      }
       setCampaign(nextCampaign);
       saveLocalCampaign(nextCampaign);
       setEditingSetup(false);
@@ -247,11 +282,14 @@ export function App() {
     }
   };
 
-  const handleSubmitDonation = async (entry: {
-    rawText: string;
-    source: 'sms' | 'image' | 'pdf';
-    fileHash?: string;
-  }): Promise<
+  const handleSubmitDonation = async (
+    entry: {
+      rawText: string;
+      source: 'sms' | 'image' | 'pdf';
+      fileHash?: string;
+    },
+    signal?: AbortSignal
+  ): Promise<
     | { ok: true; amount: number; provider: string }
     | { ok: false; kind: 'wrong' | 'conn' }
   > => {
@@ -260,6 +298,7 @@ export function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(entry),
+        signal,
       });
 
       if (!res.ok) {
@@ -272,7 +311,6 @@ export function App() {
         amount?: number;
         provider?: string;
         total?: number;
-        donations?: VerifiedDonation[];
         tierGroups?: TierGroup[];
       };
 
@@ -280,23 +318,34 @@ export function App() {
         return { ok: false, kind: 'wrong' };
       }
 
-      const list = Array.isArray(data.donations) ? data.donations : [];
-      const groups = Array.isArray(data.tierGroups)
-        ? data.tierGroups
-        : groupDonationsLocally(list);
+      const verifiedAmount = Number(data.amount);
+      const groups = Array.isArray(data.tierGroups) ? data.tierGroups : [];
+      const total = Number(data.total ?? 0);
 
       setUseServer(true);
-      setCollected(Number(data.total ?? 0));
-      setDonations(list);
+      setCollected(total);
       setTierGroups(groups);
-      saveLocalDonations(list);
+      saveLocalTierSnapshot(total, groups);
+      setPulseKey((k) => k + 1);
+
+      const tierKey = getTierKeyForAmount(verifiedAmount);
+      setHighlightedTier(tierKey);
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      highlightTimerRef.current = window.setTimeout(() => {
+        setHighlightedTier(null);
+      }, 2400);
 
       return {
         ok: true,
-        amount: Number(data.amount),
+        amount: verifiedAmount,
         provider: String(data.provider ?? ''),
       };
-    } catch {
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
       return { ok: false, kind: 'conn' };
     }
   };
@@ -312,7 +361,7 @@ export function App() {
           aria-label={dict.install}
         >
           <MonitorDown size={13} />
-          <span>{dict.install}</span>
+          <span className="hide-xs">{dict.install}</span>
         </button>
       )}
       {showSetupBtn && (
@@ -324,21 +373,30 @@ export function App() {
           aria-label={dict.setup}
         >
           <Settings size={13} />
-          <span>{dict.setup}</span>
+          <span className="hide-xs">{dict.setup}</span>
         </button>
       )}
       <div className="seg" role="group" aria-label="Language">
-        <button type="button" className={lang === 'en' ? 'active' : ''} onClick={() => setLang('en')}>
+        <button
+          type="button"
+          className={lang === 'en' ? 'active' : ''}
+          aria-pressed={lang === 'en'}
+          onClick={() => setLang('en')}
+        >
           EN
         </button>
-        <button type="button" className={lang === 'am' ? 'active' : ''} onClick={() => setLang('am')}>
+        <button
+          type="button"
+          className={lang === 'am' ? 'active' : ''}
+          aria-pressed={lang === 'am'}
+          onClick={() => setLang('am')}
+        >
           አማ
         </button>
       </div>
       <button
         type="button"
-        className="btn btn-icon"
-        style={{ height: 30, width: 30 }}
+        className="btn btn-icon theme-btn"
         onClick={toggleTheme}
         aria-label="Toggle theme"
       >
@@ -351,7 +409,12 @@ export function App() {
   if (loading) {
     return (
       <div className="setup-page">
-        <Loader2 size={26} className="spin" style={{ color: 'var(--accent-text)' }} />
+        <div className="loading-badge" role="status" aria-label="Loading">
+          <div className="ff-logo">
+            <TrendingUp size={18} strokeWidth={2.5} />
+          </div>
+          <Loader2 size={20} className="spin" style={{ color: 'var(--accent-text)' }} />
+        </div>
       </div>
     );
   }
@@ -360,145 +423,168 @@ export function App() {
   if (!campaign || editingSetup) {
     return (
       <>
-        <div
-          className="setup-page"
-          aria-hidden={updateAvailable || undefined}
-          {...(updateAvailable ? ({ inert: '' } as Record<string, unknown>) : {})}
-        >
-          <div className="setup-box setup-box-wide">
-            <div className="ff-header">
+        <div className="setup-page">
+          <div className="setup-box">
+            <header className="ff-header">
               <div className="ff-brand">
                 <div className="ff-logo">
                   <TrendingUp size={17} strokeWidth={2.5} />
                 </div>
-                <span>FundFlow</span>
+                <h1 className="ff-brand-title">FundFlow</h1>
               </div>
               {renderHeaderControls(false)}
-            </div>
+            </header>
 
             {showIosHint && (
               <button
                 type="button"
-                className="btn btn-sm"
+                className="btn btn-sm ios-hint-pill"
                 onClick={dismissIosHint}
-                style={{ alignSelf: 'center', fontSize: 12, color: 'var(--accent-text)' }}
               >
                 {dict.iosInstallHint} ×
               </button>
             )}
 
-            <form className="setup-card" onSubmit={handleSaveSetup} noValidate>
-              {/* Target Amount */}
-              <div className="field">
-                <label htmlFor="s-target">{dict.target}</label>
-                <div className="input-wrap">
-                  <input
-                    id="s-target"
-                    type="number"
-                    min="1"
-                    inputMode="numeric"
-                    className="input has-unit"
-                    placeholder="0"
-                    value={targetStr}
-                    onChange={(e) => setTargetStr(e.target.value)}
-                  />
-                  <span className="unit">ETB</span>
+            <main>
+              <form className="setup-card" onSubmit={handleSaveSetup} noValidate>
+                {/* Target Amount */}
+                <div className="field">
+                  <div className="field-label-row">
+                    <label htmlFor="s-target">{dict.target}</label>
+                    {showTargetPreview && (
+                      <span className="target-preview mono">
+                        {formatNumber(Math.round(targetPreviewNum))} ETB
+                      </span>
+                    )}
+                  </div>
+                  <div className="input-wrap">
+                    <input
+                      id="s-target"
+                      type="number"
+                      min="1"
+                      inputMode="numeric"
+                      className="input has-unit"
+                      placeholder="0"
+                      value={targetStr}
+                      onChange={(e) => {
+                        setTargetStr(e.target.value);
+                        if (setupError) setSetupError('');
+                      }}
+                    />
+                    <span className="unit">ETB</span>
+                  </div>
                 </div>
-              </div>
 
-              {/* Displayed Fixed Range + Other preview */}
-              <div className="field">
-                <label>{dict.rangeLabel}</label>
-                <div className="chips">
-                  {FIXED_TIERS.map((amt, i) => (
-                    <span key={amt} className={`chip ${i === 0 ? 'first' : ''}`}>
-                      {formatNumber(amt)}
+                {/* Displayed Fixed Range + Other preview */}
+                <div className="field">
+                  <span className="field-label">{dict.rangeLabel}</span>
+                  <div className="chips">
+                    {FIXED_TIERS.map((amt, i) => (
+                      <span key={amt} className={`chip ${i === 0 ? 'first' : ''}`}>
+                        {formatNumber(amt)}
+                      </span>
+                    ))}
+                    <span className="chip other-chip">{dict.other}</span>
+                  </div>
+                </div>
+
+                {/* Bank Accounts (1 to 3) */}
+                <div className="accounts-setup">
+                  <div className="accounts-setup-head">
+                    <span className="card-title">
+                      {dict.bankAccounts} ({accounts.length}/3)
                     </span>
-                  ))}
-                  <span className="chip other-chip">{dict.other}</span>
-                </div>
-              </div>
+                    {accounts.length < 3 && (
+                      <button type="button" className="btn btn-sm" onClick={addAccountSlot}>
+                        <Plus size={13} />
+                        <span>{dict.addAccount}</span>
+                      </button>
+                    )}
+                  </div>
 
-              {/* Bank Accounts (1 to 3) */}
-              <div className="accounts-setup">
-                <div className="accounts-setup-head">
-                  <span className="card-title">{dict.bankAccounts} ({accounts.length}/3)</span>
-                  {accounts.length < 3 && (
-                    <button type="button" className="btn btn-sm" onClick={addAccountSlot}>
-                      <Plus size={13} />
-                      <span>{dict.addAccount}</span>
+                  {accounts.map((acc, idx) => (
+                    <div key={acc.id} className="account-slot">
+                      <div className="account-slot-head">
+                        <span>
+                          {dict.bankAccount} {idx + 1}
+                        </span>
+                        {accounts.length > 1 && (
+                          <button
+                            type="button"
+                            className="slot-remove-btn"
+                            onClick={() => removeAccountSlot(acc.id)}
+                            aria-label={`Remove account ${idx + 1}`}
+                          >
+                            <Trash2 size={15} strokeWidth={2.1} aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="row-2">
+                        <input
+                          type="text"
+                          className="input mini-input text-input"
+                          placeholder={dict.bankName}
+                          aria-label={`${dict.bankName} ${idx + 1}`}
+                          value={acc.bankName}
+                          onChange={(e) => updateAccountField(acc.id, 'bankName', e.target.value)}
+                        />
+                        <input
+                          type="text"
+                          className="input mini-input text-input"
+                          placeholder={dict.accountHolder}
+                          aria-label={`${dict.accountHolder} ${idx + 1}`}
+                          value={acc.accountName}
+                          onChange={(e) => updateAccountField(acc.id, 'accountName', e.target.value)}
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        className="input mini-input"
+                        placeholder={dict.accountNumber}
+                        aria-label={`${dict.accountNumber} ${idx + 1}`}
+                        value={acc.accountNumber}
+                        onChange={(e) => updateAccountField(acc.id, 'accountNumber', e.target.value)}
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                {setupError && (
+                  <div className="err-msg" role="alert">
+                    {setupError}
+                  </div>
+                )}
+
+                <div className="setup-actions">
+                  {campaign && (
+                    <button
+                      type="button"
+                      className="btn setup-cancel-btn"
+                      onClick={() => setEditingSetup(false)}
+                    >
+                      {dict.cancel}
                     </button>
                   )}
-                </div>
-
-                {accounts.map((acc, idx) => (
-                  <div key={idx} className="account-slot">
-                    <div className="account-slot-head">
-                      <span>{dict.bankAccount} {idx + 1}</span>
-                      {accounts.length > 1 && (
-                        <button
-                          type="button"
-                          className="btn btn-icon btn-sm"
-                          style={{ width: 26, height: 26, color: 'var(--danger-text)', borderColor: 'transparent', background: 'var(--danger-soft)' }}
-                          onClick={() => removeAccountSlot(idx)}
-                          aria-label={`Remove account ${idx + 1}`}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      )}
-                    </div>
-                    <div className="row-2">
-                      <input
-                        type="text"
-                        className="input mini-input text-input"
-                        placeholder={dict.bankName}
-                        value={acc.bankName}
-                        onChange={(e) => updateAccountField(idx, 'bankName', e.target.value)}
-                      />
-                      <input
-                        type="text"
-                        className="input mini-input text-input"
-                        placeholder={dict.accountHolder}
-                        value={acc.accountName}
-                        onChange={(e) => updateAccountField(idx, 'accountName', e.target.value)}
-                      />
-                    </div>
-                    <input
-                      type="text"
-                      className="input mini-input"
-                      placeholder={dict.accountNumber}
-                      value={acc.accountNumber}
-                      onChange={(e) => updateAccountField(idx, 'accountNumber', e.target.value)}
-                    />
-                  </div>
-                ))}
-              </div>
-
-              {setupError && <div className="err-msg">{setupError}</div>}
-
-              <div className="setup-actions">
-                {campaign && (
                   <button
-                    type="button"
-                    className="btn"
-                    style={{ height: 44 }}
-                    onClick={() => setEditingSetup(false)}
+                    type="submit"
+                    className="btn btn-primary"
+                    style={{ flex: 1 }}
+                    disabled={savingSetup}
                   >
-                    {dict.cancel}
+                    {savingSetup ? (
+                      <Loader2 size={16} className="spin" />
+                    ) : campaign ? (
+                      dict.save
+                    ) : (
+                      dict.start
+                    )}
                   </button>
-                )}
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  style={{ flex: 1 }}
-                  disabled={savingSetup}
-                >
-                  {savingSetup ? <Loader2 size={16} className="spin" /> : campaign ? dict.save : dict.start}
-                </button>
-              </div>
-            </form>
+                </div>
+              </form>
+            </main>
           </div>
         </div>
+
         <UpdateModal
           visible={updateAvailable}
           isUpdating={isUpdating}
@@ -514,17 +600,13 @@ export function App() {
   // --- LIVE FUNDRAISING MAIN PAGE ---
   return (
     <>
-      <div
-        className="ff-shell"
-        aria-hidden={updateAvailable || undefined}
-        {...(updateAvailable ? ({ inert: '' } as Record<string, unknown>) : {})}
-      >
+      <div className="ff-shell">
         <header className="ff-header">
           <div className="ff-brand">
             <div className="ff-logo">
               <TrendingUp size={17} strokeWidth={2.5} />
             </div>
-            <span>FundFlow</span>
+            <h1 className="ff-brand-title">FundFlow</h1>
           </div>
           {renderHeaderControls(true)}
         </header>
@@ -532,76 +614,79 @@ export function App() {
         {showIosHint && (
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-sm ios-hint-pill align-end"
             onClick={dismissIosHint}
-            style={{ alignSelf: 'flex-end', fontSize: 12, color: 'var(--accent-text)' }}
           >
             {dict.iosInstallHint} ×
           </button>
         )}
 
-        {/* 1. Target Battery Bar + 2. Bank Accounts + 3. SMS / Upload Verify */}
-        <DonationPanel
-          targetAmount={campaign.targetAmount}
-          currency={campaign.currency}
-          accounts={campaign.accounts}
-          collected={collected}
-          donations={donations}
-          lang={lang}
-          onSubmitDonation={handleSubmitDonation}
-        />
+        <main className="ff-main">
+          {/* 1. Hero Battery Target Card + 2. SMS / Upload Buttons (Pop-up Modals) + 3. Bank Accounts */}
+          <DonationPanel
+            targetAmount={campaign.targetAmount}
+            currency={campaign.currency}
+            accounts={campaign.accounts}
+            collected={collected}
+            pulseKey={pulseKey}
+            lang={lang}
+            onSubmitDonation={handleSubmitDonation}
+          />
 
-        {/* 5. Live Donation Tiers (Finora Category List — starts at 0) */}
-        <section id="live-tiers-section" className="card tiers-card" aria-label={dict.tiers}>
-          <div className="card-head">
-            <span className="card-title">{dict.tiers}</span>
-            <span className="sum-pill">
-              {formatNumber(liveTiers.totalDonors)} {dict.donors}
-            </span>
-          </div>
-
-          <div className="tier-list">
-            <div className="tier-list-head">
-              <span>{dict.amount}</span>
-              <span className="num">{dict.donors}</span>
-              <span className="num">{dict.revenue}</span>
+          {/* 4. Live Donation Tiers (No top donors badge — total donors shown in bottom strip) */}
+          <section id="live-tiers-section" className="card tiers-card" aria-label={dict.tiers}>
+            <div className="card-head">
+              <h2 className="card-title">{dict.tiers}</h2>
             </div>
 
-            {liveTiers.rows.map((row, idx) => {
-              const shareWidth =
-                row.revenue > 0 ? Math.max(4, Math.min(100, (row.revenue / maxRevenue) * 100)) : 0;
-              const colorClass = row.isOther ? 'other' : `c${idx % 6}`;
-              const badgeText = row.isOther ? '+' : String(row.amount ?? '');
-              return (
-                <div key={row.key} className="tier-item">
-                  <div className="tier-item-left">
-                    <span className={`tier-dot ${colorClass}`} aria-hidden="true">
-                      {badgeText}
-                    </span>
-                    <div className="tier-item-info">
-                      <span className={`tier-item-name ${row.isOther ? 'other' : 'mono'}`}>
-                        {row.isOther ? dict.other : formatNumber(row.amount ?? 0)}
-                      </span>
-                      <span className="tier-bar-track" aria-hidden="true">
-                        <span className="tier-bar-fill" style={{ width: `${shareWidth}%` }} />
-                      </span>
-                    </div>
-                  </div>
-                  <span className="tier-item-donors mono">{formatNumber(row.donors)}</span>
-                  <span className="tier-item-rev mono">{formatNumber(row.revenue)}</span>
-                </div>
-              );
-            })}
-          </div>
+            <div className="tier-list">
+              <div className="tier-list-head">
+                <span>{dict.amount}</span>
+                <span className="num">{dict.donors}</span>
+                <span className="num">{dict.revenue}</span>
+              </div>
 
-          <div className="tiers-total-strip">
-            <span>{dict.total}</span>
-            <span className="num mono">{formatNumber(liveTiers.totalDonors)}</span>
-            <span className="num mono tiers-total-rev">
-              {formatNumber(liveTiers.totalRevenue)}
-            </span>
-          </div>
-        </section>
+              {liveTiers.rows.map((row, idx) => {
+                const shareWidth =
+                  row.revenue > 0 ? Math.max(5, Math.min(100, (row.revenue / maxRevenue) * 100)) : 0;
+                const colorClass = row.isOther ? 'other' : `c${idx % 6}`;
+                const badgeText = row.isOther ? '+' : formatNumber(row.amount ?? 0);
+                const isActive = row.donors > 0;
+                const isHighlighted = highlightedTier === row.key;
+                return (
+                  <div
+                    key={row.key}
+                    className={`tier-item ${isActive ? 'is-active' : 'is-zero'} ${isHighlighted ? 'is-highlight' : ''}`}
+                  >
+                    <div className="tier-item-left">
+                      <span className={`tier-dot ${colorClass}`} aria-hidden="true">
+                        {badgeText}
+                      </span>
+                      <div className="tier-item-info">
+                        <span className={`tier-item-name ${row.isOther ? 'other' : 'mono'}`}>
+                          {row.isOther ? dict.other : formatNumber(row.amount ?? 0)}
+                        </span>
+                        <span className="tier-bar-track" aria-hidden="true">
+                          <span className="tier-bar-fill" style={{ width: `${shareWidth}%` }} />
+                        </span>
+                      </div>
+                    </div>
+                    <span className="tier-item-donors mono">{formatNumber(row.donors)}</span>
+                    <span className="tier-item-rev mono">{formatNumber(row.revenue)}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="tiers-total-strip">
+              <span>{dict.total}</span>
+              <span className="num mono">{formatNumber(liveTiers.totalDonors)}</span>
+              <span className="num mono tiers-total-rev">
+                {formatNumber(liveTiers.totalRevenue)}
+              </span>
+            </div>
+          </section>
+        </main>
       </div>
 
       <UpdateModal

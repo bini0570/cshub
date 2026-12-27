@@ -39,8 +39,14 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Always bypass cache for version.json and sw.js
-  if (url.pathname === '/version.json' || url.pathname === '/sw.js') {
+  // Never cache live API data, version checks, sw.js, or explicit no-store/update requests
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname === '/version.json' ||
+    url.pathname === '/sw.js' ||
+    url.searchParams.has('v') ||
+    request.cache === 'no-store'
+  ) {
     event.respondWith(fetch(request, { cache: 'no-store' }));
     return;
   }
@@ -50,8 +56,10 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request, { cache: 'no-store' })
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
           return response;
         })
         .catch(() => caches.match(request).then((res) => res || caches.match('/index.html')))

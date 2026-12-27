@@ -1,10 +1,18 @@
-import type { LiveTierRow, TierGroup, VerifiedDonation } from '../types';
+import type { LiveTierRow, TierGroup } from '../types';
 
 export const MIN_DONATION = 50;
 export const MAX_DONATION = 2000;
 export const FIXED_TIERS = [50, 100, 200, 300, 400, 500, 700, 1000, 1500, 2000] as const;
 
 const TIER_SET = new Set<number>(FIXED_TIERS);
+
+/**
+ * Returns the row key (`tier-<amt>` or `tier-other`) for a given verified amount.
+ */
+export function getTierKeyForAmount(amount: number): string {
+  const rounded = Math.round(amount);
+  return TIER_SET.has(rounded) ? `tier-${rounded}` : 'tier-other';
+}
 
 /**
  * Builds the 11 live donation rows (50..2,000 + Other).
@@ -63,20 +71,4 @@ export function buildLiveTierRows(groups: TierGroup[]): {
   const totalRevenue = rows.reduce((s, r) => s + r.revenue, 0);
 
   return { rows, totalDonors, totalRevenue };
-}
-
-/** Build TierGroup[] from a flat local donations array (used in offline/localStorage mode). */
-export function groupDonationsLocally(donations: VerifiedDonation[]): TierGroup[] {
-  const map = new Map<number, { donors: number; revenue: number }>();
-  for (const d of donations) {
-    const amt = Math.round(Number(d.amount));
-    if (amt <= 0) continue;
-    const prev = map.get(amt) ?? { donors: 0, revenue: 0 };
-    prev.donors += 1;
-    prev.revenue += amt;
-    map.set(amt, prev);
-  }
-  return Array.from(map.entries())
-    .sort((a, b) => a[0] - b[0])
-    .map(([amount, stats]) => ({ amount, donors: stats.donors, revenue: stats.revenue }));
 }

@@ -1,11 +1,17 @@
 import { verifyTransaction } from './verify.js';
 
+const MAX_DONATION_BODY_BYTES = 24_000;
+const MAX_CAMPAIGN_BODY_BYTES = 4_096;
+
+let schemaReady = false;
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
     },
   });
 }
@@ -14,15 +20,88 @@ function wrongTx() {
   return json({ ok: false, error: 'Wrong transaction' }, 422);
 }
 
+function isSameOrigin(request, url) {
+  const origin = request.headers.get('origin');
+  if (!origin) return true;
+  try {
+    return new URL(origin).origin === url.origin;
+  } catch {
+    return false;
+  }
+}
+
+async function timingSafeEquals(a, b) {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.byteLength !== bb.byteLength) return false;
+  if (crypto.subtle?.timingSafeEqual) {
+    return crypto.subtle.timingSafeEqual(ab, bb);
+  }
+  let diff = 0;
+  for (let i = 0; i < ab.byteLength; i++) diff |= ab[i] ^ bb[i];
+  return diff === 0;
+}
+
+async function readJsonWithLimit(request, maxBytes) {
+  const contentType = (request.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('application/json')) {
+    return { ok: false, status: 415 };
+  }
+
+  const declared = Number(request.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    return { ok: false, status: 413 };
+  }
+
+  if (!request.body) {
+    return { ok: false, status: 400 };
+  }
+
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, status: 413 };
+      }
+      chunks.push(value);
+    }
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  try {
+    const text = new TextDecoder().decode(merged);
+    return { ok: true, data: JSON.parse(text) };
+  } catch {
+    return { ok: false, status: 400 };
+  }
+}
+
 async function addColumnIfMissing(db, sql) {
   try {
     await db.prepare(sql).run();
-  } catch {
-    // Column already exists
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (!/duplicate column/i.test(msg)) {
+      throw err;
+    }
   }
 }
 
 async function ensureTables(db) {
+  if (schemaReady) return;
   await db
     .prepare(
       `CREATE TABLE IF NOT EXISTS campaign (
@@ -52,7 +131,6 @@ async function ensureTables(db) {
     )
     .run();
 
-  // Safe migrations for databases created before hash columns existed
   await addColumnIfMissing(db, 'ALTER TABLE donations ADD COLUMN content_hash TEXT');
   await addColumnIfMissing(db, 'ALTER TABLE donations ADD COLUMN file_hash TEXT');
   await db
@@ -65,6 +143,8 @@ async function ensureTables(db) {
       'CREATE UNIQUE INDEX IF NOT EXISTS idx_donations_file_hash ON donations (file_hash) WHERE file_hash IS NOT NULL'
     )
     .run();
+
+  schemaReady = true;
 }
 
 async function getCampaign(db) {
@@ -96,11 +176,6 @@ async function getDonationsSnapshot(db) {
   const totals = await db
     .prepare('SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS count FROM donations')
     .first();
-  const { results: recent } = await db
-    .prepare(
-      'SELECT id, tx_ref AS txRef, amount, provider, source, created_at AS createdAt FROM donations ORDER BY id DESC LIMIT 20'
-    )
-    .all();
   const { results: groups } = await db
     .prepare(
       'SELECT amount, COUNT(*) AS donors, COALESCE(SUM(amount), 0) AS revenue FROM donations GROUP BY amount ORDER BY amount ASC'
@@ -110,7 +185,6 @@ async function getDonationsSnapshot(db) {
   return {
     total: Number(totals?.total ?? 0),
     count: Number(totals?.count ?? 0),
-    donations: recent ?? [],
     tierGroups: (groups ?? []).map((g) => ({
       amount: Number(g.amount),
       donors: Number(g.donors),
@@ -123,66 +197,78 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    // Health check endpoint (also verifies D1 binding)
+    // Health check (minimal non-leaking output)
     if (url.pathname === '/api/health') {
-      const d1Bound = Boolean(env.DB);
-      if (d1Bound) {
-        try {
-          await env.DB.prepare('SELECT 1 AS ok').first();
-          return json({ ok: true, d1Bound: true, d1Connected: true });
-        } catch (err) {
-          return json(
-            {
-              ok: false,
-              d1Bound: true,
-              d1Connected: false,
-              error: err instanceof Error ? err.message : 'D1 query failed',
-            },
-            500
-          );
-        }
+      if (!env.DB) return json({ ok: true });
+      try {
+        await env.DB.prepare('SELECT 1 AS ok').first();
+        return json({ ok: true });
+      } catch {
+        return json({ ok: false }, 503);
       }
-      return json({ ok: true, d1Bound: false });
     }
 
     // Campaign setup API (Target + 1 to 3 Bank Accounts)
     if (url.pathname === '/api/campaign') {
       if (!env.DB) {
-        return json({ error: 'D1 database binding "DB" is not attached yet.' }, 503);
+        return json({ error: 'Service unavailable.' }, 503);
       }
 
       if (request.method === 'GET') {
         try {
           const campaign = await getCampaign(env.DB);
           return json({ campaign });
-        } catch (err) {
-          return json(
-            { error: err instanceof Error ? err.message : 'Failed to load campaign' },
-            500
-          );
+        } catch {
+          return json({ error: 'Failed to load campaign.' }, 500);
         }
       }
 
       if (request.method === 'POST') {
+        if (!isSameOrigin(request, url)) {
+          return json({ error: 'Forbidden.' }, 403);
+        }
+
+        // Optional admin secret lockdown when ADMIN_TOKEN secret is configured on Worker
+        if (env.ADMIN_TOKEN) {
+          const authHeader = request.headers.get('authorization') || '';
+          const match = authHeader.match(/^Bearer\s+(.+)$/i);
+          if (!match || !(await timingSafeEquals(match[1], String(env.ADMIN_TOKEN)))) {
+            return json({ error: 'Unauthorized.' }, 401);
+          }
+        }
+
         try {
-          const body = await request.json();
-          const targetAmount = Math.round(Number(body?.targetAmount));
-          if (!Number.isFinite(targetAmount) || targetAmount <= 0 || targetAmount > 10_000_000_000) {
+          const parsed = await readJsonWithLimit(request, MAX_CAMPAIGN_BODY_BYTES);
+          if (!parsed.ok) {
+            return json({ error: 'Invalid request.' }, parsed.status);
+          }
+
+          const body = parsed.data;
+          const rawTarget = Number(body?.targetAmount);
+          const targetAmount = Math.round(rawTarget);
+          if (!Number.isFinite(rawTarget) || !Number.isInteger(targetAmount) || targetAmount <= 0 || targetAmount > 10_000_000_000) {
             return json({ error: 'Invalid target amount.' }, 400);
           }
 
           const rawAccounts = Array.isArray(body?.accounts) ? body.accounts : [];
-          const accounts = rawAccounts
-            .slice(0, 3)
-            .map((a) => ({
-              bankName: String(a?.bankName ?? '').trim().slice(0, 60),
-              accountName: String(a?.accountName ?? '').trim().slice(0, 80),
-              accountNumber: String(a?.accountNumber ?? '').trim().slice(0, 60),
-            }))
-            .filter((a) => a.bankName && a.accountName && a.accountNumber);
+          if (rawAccounts.length === 0 || rawAccounts.length > 3) {
+            return json({ error: 'Provide 1 to 3 bank accounts.' }, 400);
+          }
 
-          if (accounts.length === 0) {
-            return json({ error: 'Add at least 1 bank account.' }, 400);
+          const accounts = rawAccounts.map((a) => ({
+            bankName: String(a?.bankName ?? '').trim().slice(0, 60),
+            accountName: String(a?.accountName ?? '').trim().slice(0, 80),
+            accountNumber: String(a?.accountNumber ?? '').trim().slice(0, 60),
+          }));
+
+          const validAccounts = accounts.every(
+            (a) =>
+              a.bankName.length >= 2 &&
+              a.accountName.length >= 3 &&
+              a.accountNumber.replace(/\D/g, '').length >= 4
+          );
+          if (!validAccounts) {
+            return json({ error: 'Invalid bank account details.' }, 400);
           }
 
           await ensureTables(env.DB);
@@ -201,11 +287,8 @@ export default {
 
           const campaign = await getCampaign(env.DB);
           return json({ ok: true, campaign });
-        } catch (err) {
-          return json(
-            { error: err instanceof Error ? err.message : 'Failed to save campaign' },
-            500
-          );
+        } catch {
+          return json({ error: 'Failed to save campaign.' }, 500);
         }
       }
 
@@ -222,25 +305,27 @@ export default {
         try {
           const snapshot = await getDonationsSnapshot(env.DB);
           return json(snapshot);
-        } catch (err) {
-          return json(
-            { error: err instanceof Error ? err.message : 'Failed to load donations' },
-            500
-          );
+        } catch {
+          return json({ error: 'Failed to load donations.' }, 500);
         }
       }
 
       if (request.method === 'POST') {
+        if (!isSameOrigin(request, url)) {
+          return wrongTx();
+        }
+
         try {
-          const contentLen = Number(request.headers.get('content-length') || 0);
-          if (contentLen > 24_000) {
+          const parsed = await readJsonWithLimit(request, MAX_DONATION_BODY_BYTES);
+          if (!parsed.ok) {
             return wrongTx();
           }
 
-          const body = await request.json();
+          const body = parsed.data;
           const rawText = typeof body?.rawText === 'string' ? body.rawText : '';
           const source = ['sms', 'image', 'pdf'].includes(body?.source) ? body.source : null;
-          const fileHashRaw = typeof body?.fileHash === 'string' ? body.fileHash.trim().toLowerCase() : '';
+          const fileHashRaw =
+            typeof body?.fileHash === 'string' ? body.fileHash.trim().toLowerCase() : '';
           const fileHash = /^[a-f0-9]{64}$/.test(fileHashRaw) ? fileHashRaw : null;
 
           if (!source || !rawText) {
@@ -252,10 +337,8 @@ export default {
             return wrongTx();
           }
 
-          // Run full silent multi-layer server verification (never trusts client amount/ref/provider)
           const verified = await verifyTransaction({
             rawText,
-            source,
             accounts: campaign.accounts,
           });
 
@@ -263,35 +346,28 @@ export default {
             return wrongTx();
           }
 
-          // Multi-key duplicate check: tx_ref, canonical content_hash, and uploaded file_hash
-          const dup = await env.DB.prepare(
-            `SELECT id FROM donations
-             WHERE tx_ref = ?1
-                OR (content_hash IS NOT NULL AND content_hash = ?2)
-                OR (?3 IS NOT NULL AND file_hash IS NOT NULL AND file_hash = ?3)
-             LIMIT 1`
-          )
-            .bind(verified.txRef, verified.contentHash, fileHash)
-            .first();
-
-          if (dup) {
-            return wrongTx();
-          }
-
-          await env.DB.prepare(
-            `INSERT INTO donations (tx_ref, amount, provider, source, raw_excerpt, content_hash, file_hash)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
-          )
-            .bind(
-              verified.txRef,
-              verified.amount,
-              verified.provider,
-              source,
-              verified.rawExcerpt,
-              verified.contentHash,
-              fileHash
+          // Atomic insert relying on UNIQUE constraints (tx_ref, content_hash, file_hash); store NULL raw_excerpt (no donor PII)
+          try {
+            await env.DB.prepare(
+              `INSERT INTO donations (tx_ref, amount, provider, source, raw_excerpt, content_hash, file_hash)
+               VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6)`
             )
-            .run();
+              .bind(
+                verified.txRef,
+                verified.amount,
+                verified.provider,
+                source,
+                verified.contentHash,
+                fileHash
+              )
+              .run();
+          } catch (insertErr) {
+            const msg = insertErr instanceof Error ? insertErr.message : '';
+            if (/unique/i.test(msg) || /constraint/i.test(msg)) {
+              return wrongTx();
+            }
+            return json({ error: 'Service unavailable.' }, 503);
+          }
 
           const snapshot = await getDonationsSnapshot(env.DB);
           return json(
@@ -300,38 +376,12 @@ export default {
               verified: true,
               amount: verified.amount,
               provider: verified.provider,
-              txRef: verified.txRef,
               ...snapshot,
             },
             201
           );
         } catch {
-          // Uniform opaque failure response — never leak internal validation or SQL details
           return wrongTx();
-        }
-      }
-
-      return json({ error: 'Method not allowed' }, 405);
-    }
-
-    // Minimal starter users endpoint backed by D1 binding "DB"
-    if (url.pathname === '/api/users') {
-      if (!env.DB) {
-        return json(
-          { error: 'D1 database binding "DB" is not attached yet. Add it in Worker Settings -> Bindings.' },
-          503
-        );
-      }
-
-      if (request.method === 'GET') {
-        try {
-          const { results } = await env.DB.prepare('SELECT * FROM users').all();
-          return json({ users: results ?? [] });
-        } catch (err) {
-          return json(
-            { error: err instanceof Error ? err.message : 'Failed to query users table' },
-            500
-          );
         }
       }
 

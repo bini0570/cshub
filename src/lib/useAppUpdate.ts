@@ -6,7 +6,7 @@ interface VersionManifest {
   totalBytes?: number;
 }
 
-const CHECK_INTERVAL_MS = 10_000;
+const CHECK_INTERVAL_MS = 30_000;
 
 /**
  * Detects new deploys via /version.json (no silent auto-reload).
@@ -96,16 +96,6 @@ export function useAppUpdate() {
       swCleanup?.();
     };
   }, [checkForUpdate]);
-
-  // Lock background scroll while blocking update modal is open
-  useEffect(() => {
-    if (!updateAvailable) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [updateAvailable]);
 
   const applyUpdate = useCallback(async () => {
     if (isUpdating) return;
@@ -208,13 +198,33 @@ export function useAppUpdate() {
       if ('serviceWorker' in navigator) {
         const reg = await navigator.serviceWorker.getRegistration();
         if (reg) {
+          const waitForController = () =>
+            new Promise<void>((resolve) => {
+              if (!navigator.serviceWorker.controller) {
+                resolve();
+                return;
+              }
+              const timer = window.setTimeout(resolve, 2000);
+              navigator.serviceWorker.addEventListener(
+                'controllerchange',
+                () => {
+                  window.clearTimeout(timer);
+                  resolve();
+                },
+                { once: true }
+              );
+            });
+
           await reg.update().catch(() => {});
           if (reg.waiting) {
+            const changed = waitForController();
             reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+            await changed;
           } else if (reg.installing) {
             const worker = reg.installing;
+            const changed = waitForController();
             await new Promise<void>((resolve) => {
-              const timeout = window.setTimeout(resolve, 1500);
+              const timeout = window.setTimeout(resolve, 1800);
               worker.addEventListener('statechange', () => {
                 if (worker.state === 'installed' || worker.state === 'activated') {
                   window.clearTimeout(timeout);
@@ -225,12 +235,13 @@ export function useAppUpdate() {
                 }
               });
             });
+            await changed;
           }
         }
       }
 
       setProgress(100);
-      await new Promise((r) => window.setTimeout(r, 220));
+      await new Promise((r) => window.setTimeout(r, 150));
       window.location.reload();
     } catch {
       setError(true);

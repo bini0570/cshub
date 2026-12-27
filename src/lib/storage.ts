@@ -1,8 +1,8 @@
-import type { CampaignConfig, Language, ThemePreference, VerifiedDonation } from '../types';
+import type { CampaignConfig, Language, ThemePreference, TierGroup } from '../types';
 
 const KEYS = {
   campaign: 'fundflow-campaign-v2',
-  donations: 'fundflow-verified-donations-v1',
+  tierSnapshot: 'fundflow-tier-snapshot-v1',
   theme: 'fundflow-color-scheme',
   lang: 'fundflow-lang',
 };
@@ -37,13 +37,24 @@ export function saveLocalCampaign(campaign: CampaignConfig): void {
   safeWrite(KEYS.campaign, campaign);
 }
 
-export function loadLocalDonations(): VerifiedDonation[] {
-  const list = safeRead<VerifiedDonation[]>(KEYS.donations, []);
-  return Array.isArray(list) ? list : [];
+export interface LocalTierSnapshot {
+  total: number;
+  tierGroups: TierGroup[];
 }
 
-export function saveLocalDonations(list: VerifiedDonation[]): void {
-  safeWrite(KEYS.donations, list);
+export function loadLocalTierSnapshot(): LocalTierSnapshot {
+  const snap = safeRead<Partial<LocalTierSnapshot> | null>(KEYS.tierSnapshot, null);
+  if (!snap || typeof snap !== 'object') {
+    return { total: 0, tierGroups: [] };
+  }
+  return {
+    total: Number.isFinite(Number(snap.total)) ? Number(snap.total) : 0,
+    tierGroups: Array.isArray(snap.tierGroups) ? snap.tierGroups : [],
+  };
+}
+
+export function saveLocalTierSnapshot(total: number, tierGroups: TierGroup[]): void {
+  safeWrite(KEYS.tierSnapshot, { total, tierGroups });
 }
 
 export function loadTheme(): ThemePreference {
@@ -57,14 +68,19 @@ export function loadTheme(): ThemePreference {
 
 export function saveTheme(pref: ThemePreference): void {
   try {
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
     if (pref === 'system') {
       localStorage.removeItem(KEYS.theme);
       const meta = document.querySelector('meta[name="color-scheme"]');
       if (meta) meta.setAttribute('content', 'light dark');
+      if (themeColorMeta) themeColorMeta.setAttribute('content', '#0b6649');
     } else {
       localStorage.setItem(KEYS.theme, pref);
       const meta = document.querySelector('meta[name="color-scheme"]');
       if (meta) meta.setAttribute('content', pref);
+      if (themeColorMeta) {
+        themeColorMeta.setAttribute('content', pref === 'dark' ? '#07120e' : '#0b6649');
+      }
     }
   } catch {
     // ignore

@@ -12,8 +12,11 @@
       (function () {
         try {
           var stored = localStorage.getItem('fundflow-color-scheme');
+          var theme = stored === 'dark' ? 'dark' : 'light';
           var meta = document.querySelector('meta[name="color-scheme"]');
-          if (meta) meta.content = stored || 'light';
+          if (meta) meta.content = theme;
+          var tc = document.querySelector('meta[name="theme-color"]');
+          if (tc) tc.content = theme === 'dark' ? '#07120e' : '#0b6649';
         } catch (e) {}
       })();
     </script>

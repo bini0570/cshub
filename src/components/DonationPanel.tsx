@@ -1,24 +1,15 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
-  AlertCircle,
   Building2,
   Check,
   CheckCircle2,
   Copy,
-  FileText,
-  Image as ImageIcon,
-  Layers,
-  Loader2,
   MessageSquare,
   Upload,
 } from 'lucide-react';
-import type { BankAccount, Language, VerifiedDonation } from '../types';
+import type { BankAccount, Language } from '../types';
 import { formatNumber, formatPercent } from '../lib/format';
-import {
-  computeFileHash,
-  extractTextFromImage,
-  extractTextFromPdf,
-} from '../lib/receiptParser';
+import { VerifyModal, type VerifyModalMode } from './VerifyModal';
 import { t } from '../i18n';
 
 interface DonationPanelProps {
@@ -26,53 +17,45 @@ interface DonationPanelProps {
   currency: string;
   accounts: BankAccount[];
   collected: number;
-  donations: VerifiedDonation[];
+  pulseKey: number;
   lang: Language;
-  onSubmitDonation: (entry: {
-    rawText: string;
-    source: 'sms' | 'image' | 'pdf';
-    fileHash?: string;
-  }) => Promise<
+  onSubmitDonation: (
+    entry: {
+      rawText: string;
+      source: 'sms' | 'image' | 'pdf';
+      fileHash?: string;
+    },
+    signal?: AbortSignal
+  ) => Promise<
     | { ok: true; amount: number; provider: string }
     | { ok: false; kind: 'wrong' | 'conn' }
   >;
 }
-
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
-const MIN_UPLOAD_BYTES = 1024;
 
 export const DonationPanel: React.FC<DonationPanelProps> = ({
   targetAmount,
   currency,
   accounts,
   collected,
-  donations,
+  pulseKey,
   lang,
   onSubmitDonation,
 }) => {
   const dict = t(lang);
-  const [tab, setTab] = useState<'sms' | 'upload'>('sms');
-  const [smsText, setSmsText] = useState('');
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [verifying, setVerifying] = useState(false);
-  const [scanPct, setScanPct] = useState(0);
+  const [modalMode, setModalMode] = useState<VerifyModalMode>(null);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
-  const [status, setStatus] = useState<{
-    kind: 'ok' | 'err';
-    text: string;
-  } | null>(null);
+  const [pulsing, setPulsing] = useState(false);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const verifySectionRef = useRef<HTMLElement | null>(null);
-  const accountsSectionRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (pulseKey <= 0) return;
+    setPulsing(true);
+    const id = window.setTimeout(() => setPulsing(false), 950);
+    return () => window.clearTimeout(id);
+  }, [pulseKey]);
 
-  const scrollTo = (el: HTMLElement | null) => {
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  };
-
-  const scrollToTiers = () => {
-    document.getElementById('live-tiers-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
+  const handleCloseModal = useCallback(() => {
+    setModalMode(null);
+  }, []);
 
   const copyAccountNumber = async (num: string, idx: number) => {
     try {
@@ -80,127 +63,35 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
     } catch {
       const ta = document.createElement('textarea');
       ta.value = num;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
       document.body.appendChild(ta);
       ta.select();
       document.execCommand('copy');
       ta.remove();
     }
     setCopiedIdx(idx);
-    window.setTimeout(() => setCopiedIdx(null), 1600);
-  };
-
-  const handleVerifySms = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setStatus(null);
-    const trimmed = smsText.trim();
-    if (!trimmed) {
-      setStatus({ kind: 'err', text: dict.wrongTx });
-      return;
-    }
-
-    setVerifying(true);
-    try {
-      const res = await onSubmitDonation({
-        rawText: trimmed,
-        source: 'sms',
-      });
-
-      if (!res.ok) {
-        setStatus({
-          kind: 'err',
-          text: res.kind === 'conn' ? dict.connErr : dict.wrongTx,
-        });
-        return;
-      }
-
-      setSmsText('');
-      setStatus({
-        kind: 'ok',
-        text: `${dict.verified} · +${formatNumber(res.amount)} ${currency}`,
-      });
-    } catch {
-      setStatus({ kind: 'err', text: dict.connErr });
-    } finally {
-      setVerifying(false);
-    }
-  };
-
-  const handleVerifyUpload = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setStatus(null);
-    if (!selectedFile) {
-      setStatus({ kind: 'err', text: dict.wrongTx });
-      return;
-    }
-
-    const isPdf =
-      selectedFile.type === 'application/pdf' ||
-      selectedFile.name.toLowerCase().endsWith('.pdf');
-    const isImage = selectedFile.type.startsWith('image/');
-
-    if (
-      (!isPdf && !isImage) ||
-      selectedFile.size < MIN_UPLOAD_BYTES ||
-      selectedFile.size > MAX_UPLOAD_BYTES
-    ) {
-      setStatus({ kind: 'err', text: dict.wrongTx });
-      return;
-    }
-
-    setVerifying(true);
-    setScanPct(5);
-    try {
-      const [fileHash, text] = await Promise.all([
-        computeFileHash(selectedFile),
-        isPdf
-          ? extractTextFromPdf(selectedFile, setScanPct)
-          : extractTextFromImage(selectedFile, setScanPct),
-      ]);
-
-      if (!text.trim()) {
-        setStatus({ kind: 'err', text: dict.wrongTx });
-        return;
-      }
-
-      const res = await onSubmitDonation({
-        rawText: text,
-        source: isPdf ? 'pdf' : 'image',
-        fileHash,
-      });
-
-      if (!res.ok) {
-        setStatus({
-          kind: 'err',
-          text: res.kind === 'conn' ? dict.connErr : dict.wrongTx,
-        });
-        return;
-      }
-
-      setSelectedFile(null);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      setStatus({
-        kind: 'ok',
-        text: `${dict.verified} · +${formatNumber(res.amount)} ${currency}`,
-      });
-    } catch {
-      setStatus({ kind: 'err', text: dict.wrongTx });
-    } finally {
-      setVerifying(false);
-      setScanPct(0);
-    }
+    window.setTimeout(() => {
+      setCopiedIdx((prev) => (prev === idx ? null : prev));
+    }, 1800);
   };
 
   const pctRaw = targetAmount > 0 ? (collected / targetAmount) * 100 : 0;
   const pctClamped = Math.max(0, Math.min(100, pctRaw));
   const cappedDisplay = Math.min(collected, targetAmount);
   const remaining = Math.max(0, targetAmount - collected);
+  const reached = targetAmount > 0 && remaining === 0;
 
   return (
     <div className="donation-stack">
-      {/* 1. Finora-Style Deep Forest Emerald Hero Target & Battery Card */}
-      <section className="hero-target-card" aria-label={dict.donationProgress}>
+      {/* 1. Deep Forest Emerald Hero Target & 10-Segment Battery Card */}
+      <section
+        className={`hero-target-card ${pulsing ? 'is-pulsing' : ''} ${reached ? 'is-reached' : ''}`}
+        aria-label={dict.donationProgress}
+      >
         <div className="hero-top">
-          <div>
+          <div className="hero-metric">
             <div className="hero-label">{dict.donationProgress}</div>
             <div className="hero-amount-line">
               <span className="hero-raised mono">{formatNumber(cappedDisplay)}</span>
@@ -209,7 +100,10 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
               </span>
             </div>
           </div>
-          <span className="hero-pct-badge mono">{formatPercent(pctClamped, 1)}</span>
+          <span className={`hero-pct-badge mono ${reached ? 'reached' : ''}`}>
+            {reached && <CheckCircle2 size={13} aria-hidden="true" />}
+            <span>{formatPercent(pctClamped, 1)}</span>
+          </span>
         </div>
 
         <div
@@ -221,7 +115,10 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
           aria-label={dict.donationProgress}
         >
           <div className="battery-body">
-            <div className="battery-fill" style={{ width: `${pctClamped}%` }} />
+            <div
+              className={`battery-fill ${pctClamped > 0 ? 'has-charge' : ''}`}
+              style={{ width: `${pctClamped}%` }}
+            />
             <div className="battery-segments" aria-hidden="true">
               {Array.from({ length: 10 }).map((_, i) => (
                 <span key={i} className="battery-seg" />
@@ -233,235 +130,84 @@ export const DonationPanel: React.FC<DonationPanelProps> = ({
 
         <div className="hero-foot mono">
           <span>0</span>
-          <span>
+          <span className="hero-remaining">
             {remaining > 0 ? `${formatNumber(remaining)} ${dict.left}` : dict.targetReached}
           </span>
           <span>{formatNumber(targetAmount)}</span>
         </div>
       </section>
 
-      {/* 2. Finora Circular Quick-Action Buttons Row */}
-      <nav className="quick-actions" aria-label="Quick actions">
+      {/* 2. SMS & Upload Action Buttons Only (Open Centered Pop-up Modals) */}
+      <div className="verify-action-pair" role="group" aria-label="Verify donation">
         <button
           type="button"
-          className={`quick-btn ${tab === 'sms' ? 'active' : ''}`}
-          onClick={() => {
-            setTab('sms');
-            setStatus(null);
-            scrollTo(verifySectionRef.current);
-          }}
+          className="verify-action-btn primary-action"
+          onClick={() => setModalMode('sms')}
         >
-          <span className="quick-circle">
+          <span className="verify-action-icon" aria-hidden="true">
             <MessageSquare size={20} />
           </span>
-          <span>{dict.smsTab}</span>
+          <span className="verify-action-label">{dict.smsTab}</span>
         </button>
 
         <button
           type="button"
-          className={`quick-btn ${tab === 'upload' ? 'active' : ''}`}
-          onClick={() => {
-            setTab('upload');
-            setStatus(null);
-            scrollTo(verifySectionRef.current);
-          }}
+          className="verify-action-btn"
+          onClick={() => setModalMode('upload')}
         >
-          <span className="quick-circle">
+          <span className="verify-action-icon" aria-hidden="true">
             <Upload size={20} />
           </span>
-          <span>{dict.uploadTab}</span>
+          <span className="verify-action-label">{dict.uploadTab}</span>
         </button>
+      </div>
 
-        <button
-          type="button"
-          className="quick-btn"
-          onClick={() => scrollTo(accountsSectionRef.current)}
-        >
-          <span className="quick-circle">
-            <Building2 size={20} />
-          </span>
-          <span>{dict.bankAccount}</span>
-        </button>
-
-        <button type="button" className="quick-btn" onClick={scrollToTiers}>
-          <span className="quick-circle">
-            <Layers size={20} />
-          </span>
-          <span>{dict.tiers}</span>
-        </button>
-      </nav>
-
-      {/* 3. Bank Accounts Cards (1 to 3) */}
-      <section ref={accountsSectionRef} aria-label={dict.bankAccounts} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {/* 3. Bank Accounts Cards (1 to 3 Horizontal Finora Cards) */}
+      <section className="accounts-section" aria-label={dict.bankAccounts}>
         <div className="section-heading">
-          <span className="card-title">{dict.bankAccounts}</span>
+          <h2 className="card-title">{dict.bankAccounts}</h2>
         </div>
-        <div className="accounts-grid">
-          {accounts.map((acc, idx) => (
-            <div key={`${acc.accountNumber}-${idx}`} className="card account-card">
-              <div className="account-top">
-                <div className="account-bank-wrap">
-                  <span className="account-icon">
-                    <Building2 size={17} />
+        <div className="accounts-list">
+          {accounts.map((acc, idx) => {
+            const isCopied = copiedIdx === idx;
+            return (
+              <div key={`${acc.accountNumber}-${idx}`} className="card account-card">
+                <div className="account-left">
+                  <span className="account-icon" aria-hidden="true">
+                    <Building2 size={18} />
                   </span>
-                  <span className="account-bank">{acc.bankName}</span>
+                  <div className="account-meta">
+                    <div className="account-bank-line">
+                      <span className="account-bank">{acc.bankName}</span>
+                      <span className="account-sep" aria-hidden="true">·</span>
+                      <span className="account-holder">{acc.accountName}</span>
+                    </div>
+                    <div className="account-number mono">{acc.accountNumber}</div>
+                  </div>
                 </div>
                 <button
                   type="button"
-                  className="btn btn-sm account-copy-btn"
+                  className={`btn btn-sm account-copy-btn ${isCopied ? 'copied' : ''}`}
                   onClick={() => copyAccountNumber(acc.accountNumber, idx)}
                   aria-label={`${dict.copy} ${acc.bankName}`}
                 >
-                  {copiedIdx === idx ? <Check size={13} /> : <Copy size={13} />}
-                  <span>{copiedIdx === idx ? dict.copied : dict.copy}</span>
+                  {isCopied ? <Check size={13} /> : <Copy size={13} />}
+                  <span>{isCopied ? dict.copied : dict.copy}</span>
                 </button>
               </div>
-              <div className="account-holder">{acc.accountName}</div>
-              <div className="account-number mono">{acc.accountNumber}</div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 
-      {/* 4. SMS / Screenshot / PDF Verification Card */}
-      <section ref={verifySectionRef} className="card verify-card">
-        <div className="seg verify-tabs" role="tablist" aria-label="Verify method">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'sms'}
-            className={tab === 'sms' ? 'active' : ''}
-            onClick={() => {
-              setTab('sms');
-              setStatus(null);
-            }}
-          >
-            <MessageSquare size={14} />
-            <span>{dict.smsTab}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'upload'}
-            className={tab === 'upload' ? 'active' : ''}
-            onClick={() => {
-              setTab('upload');
-              setStatus(null);
-            }}
-          >
-            <Upload size={14} />
-            <span>{dict.uploadTab}</span>
-          </button>
-        </div>
-
-        {tab === 'sms' ? (
-          <form onSubmit={handleVerifySms} className="verify-form">
-            <textarea
-              className="input sms-textarea"
-              rows={3}
-              value={smsText}
-              onChange={(e) => setSmsText(e.target.value)}
-              placeholder={dict.smsPlaceholder}
-              aria-label={dict.smsTab}
-            />
-            <button type="submit" className="btn btn-primary" disabled={verifying}>
-              {verifying ? (
-                <>
-                  <Loader2 size={15} className="spin" />
-                  <span>{dict.verifying}</span>
-                </>
-              ) : (
-                dict.verify
-              )}
-            </button>
-          </form>
-        ) : (
-          <form onSubmit={handleVerifyUpload} className="verify-form">
-            <label className={`upload-zone ${selectedFile ? 'has-file' : ''}`}>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*,application/pdf"
-                className="sr-only"
-                onChange={(e) => {
-                  const f = e.target.files?.[0] ?? null;
-                  setSelectedFile(f);
-                  setStatus(null);
-                }}
-              />
-              {selectedFile ? (
-                <div className="upload-selected">
-                  {selectedFile.type === 'application/pdf' ||
-                  selectedFile.name.toLowerCase().endsWith('.pdf') ? (
-                    <FileText size={22} style={{ color: 'var(--accent-text)' }} />
-                  ) : (
-                    <ImageIcon size={22} style={{ color: 'var(--accent-text)' }} />
-                  )}
-                  <span className="upload-filename">{selectedFile.name}</span>
-                </div>
-              ) : (
-                <div className="upload-empty">
-                  <Upload size={22} style={{ color: 'var(--muted)' }} />
-                  <span>{dict.uploadHint}</span>
-                </div>
-              )}
-            </label>
-
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={verifying || !selectedFile}
-            >
-              {verifying ? (
-                <>
-                  <Loader2 size={15} className="spin" />
-                  <span>
-                    {dict.verifying} {scanPct > 0 ? `${scanPct}%` : ''}
-                  </span>
-                </>
-              ) : (
-                dict.verify
-              )}
-            </button>
-          </form>
-        )}
-
-        {status && (
-          <div className={`verify-status ${status.kind}`} role="status">
-            {status.kind === 'ok' ? (
-              <CheckCircle2 size={15} style={{ flexShrink: 0 }} />
-            ) : (
-              <AlertCircle size={15} style={{ flexShrink: 0 }} />
-            )}
-            <span className="mono">{status.text}</span>
-          </div>
-        )}
-
-        {donations.length > 0 && (
-          <div className="recent-list">
-            {donations.slice(0, 5).map((d) => (
-              <div key={d.id} className="recent-row">
-                <div className="recent-left">
-                  <span className="recent-badge">
-                    {d.source === 'pdf' ? (
-                      <FileText size={15} />
-                    ) : d.source === 'image' ? (
-                      <ImageIcon size={15} />
-                    ) : (
-                      <MessageSquare size={15} />
-                    )}
-                  </span>
-                  <div className="recent-meta">
-                    <span className="recent-provider">{d.provider}</span>
-                    <span className="recent-ref mono">{d.txRef}</span>
-                  </div>
-                </div>
-                <span className="recent-amt mono">+{formatNumber(d.amount)}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+      {/* Pop-up Verification Modals (SMS & Upload Transaction) */}
+      <VerifyModal
+        mode={modalMode}
+        currency={currency}
+        lang={lang}
+        onClose={handleCloseModal}
+        onSubmitDonation={onSubmitDonation}
+      />
     </div>
   );
 };

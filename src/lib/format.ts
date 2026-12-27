@@ -6,13 +6,11 @@ export function formatCurrency(value: number, currency = 'ETB', maximumFractionD
   }).format(value)} ${currency}`;
 }
 
-export function formatCompactCurrency(value: number, currency = 'ETB'): string {
-  const abs = Math.abs(value);
-  const sign = value < 0 ? '-' : '';
-  if (abs >= 1_000_000_000) return `${sign}${(abs / 1_000_000_000).toFixed(2)}B ${currency}`;
-  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(2)}M ${currency}`;
-  if (abs >= 10_000) return `${sign}${(abs / 1_000).toFixed(1)}K ${currency}`;
-  return formatCurrency(value, currency, 0);
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export function formatNumber(value: number, maximumFractionDigits = 0): string {
