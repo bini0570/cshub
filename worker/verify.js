@@ -14,16 +14,16 @@ const PROVIDERS = [
   { name: 'Zemen', patterns: [/\bzemen\s*(?:bank)?\b/i, /ዘመን\s*ባንክ/u] },
   { name: 'Coopbank', patterns: [/cooperative\s+bank\s+of\s+oromia/i, /\bcoopbank\b/i, /\bcoop\s*bank\b/i, /\bcbo\b/i, /\bebirr\b/i, /coopbankoromia\.com\.et/i] },
   { name: 'Hibret', patterns: [/\bhibret\s*(?:bank)?\b/i, /\bunited\s+bank\b/i, /ህብረት\s*ባንክ/u] },
-  { name: 'Wegagen', patterns: [/\bwegagen\b/i, /ወጋገን/u] },
+  { name: 'Wegagen', patterns: [/\bwegagen\b/i, /wegagenbanksc\.com/i, /ወጋገን/u] },
   { name: 'Nib', patterns: [/\bnib\s*(?:international|bank)\b/i, /ንብ\s*(?:ኢንተርናሽናል|ባንክ)/u] },
-  { name: 'Abay', patterns: [/\babay\s*bank\b/i, /አባይ\s*ባንክ/u] },
+  { name: 'Abay', patterns: [/\babay\s*bank\b/i, /abaymobile\.com/i, /አባይ\s*ባንክ/u] },
   { name: 'Bunna', patterns: [/\bbunna\s*bank\b/i, /ቡና\s*ባንክ/u] },
   { name: 'Oromia Bank', patterns: [/\boromia\s*(?:international\s*)?bank\b/i, /\boib\b/i] },
-  { name: 'Amhara Bank', patterns: [/\bamhara\s*bank\b/i, /አማራ\s*ባንክ/u] },
+  { name: 'Amhara Bank', patterns: [/\bamhara\s*bank\b/i, /amharabank\.com/i, /አማራ\s*ባንክ/u] },
   { name: 'Enat', patterns: [/\benat\s*bank\b/i, /እናት\s*ባንክ/u] },
   { name: 'Berhan', patterns: [/\bb[ei]rhan\s*(?:international\s*)?bank\b/i, /ብርሃን\s*ባንክ/u] },
   { name: 'Lion', patterns: [/\blion\s*(?:international\s*)?bank\b/i, /\banbessa\s*bank\b/i, /አንበሳ\s*ባንክ/u] },
-  { name: 'Siinqee', patterns: [/\bsi+nqee\b/i, /ሲንቄ/u] },
+  { name: 'Siinqee', patterns: [/\bsi+nqee\b/i, /siinqeebank\.com/i, /ሲንቄ/u] },
   { name: 'Hijra', patterns: [/\bhijra\s*bank\b/i] },
   { name: 'ZamZam', patterns: [/\bzamzam\b/i] },
   { name: 'Ahadu', patterns: [/\bahadu\s*bank\b/i] },
@@ -46,22 +46,31 @@ const OFFICIAL_RECEIPT_HOSTS = [
   'transactioninfo.ethiotelecom.et',
   'receipt.ethiotelecom.et',
   'apps.cbe.com.et',
-  'transactioninfo.cbe.gov.et',
+  'mbreciept.cbe.com.et',
+  'mbreceipt.cbe.com.et',
   'mb.cbe.com.et',
+  'cbepay1.cbe.com.et',
+  'transactioninfo.cbe.gov.et',
   'cbebirr.com.et',
   'cs.bankofabyssinia.com',
   'awashpay.awashbank.com',
+  'receipts.dashenbanksc.com',
   'receipt.dashensuperapp.com',
-  'dashenbanksc.com',
-  'coopbankoromia.com.et',
-  'mpesa.et',
-  'safaricom.et',
+  'api.dashensuperapp.com',
+  'share.zemenbank.com',
+  'transinfo.wegagenbanksc.com.et',
+  'receipts.siinqeebank.com',
+  'receipt.ebirr.com',
+  'abaymobile.com.et',
+  'receipt.amharabank.com.et',
+  'transaction.amharabank.com.et',
+  'm-pesabusiness.safaricom.et',
   'checkout.chapa.co',
   'receipt.chapa.co',
 ];
 
 const PHISHING_HOST_RE =
-  /(tele-?b[i1l]rr|eth[i1l]otelecom|cbe[-.]|cbepay|cbebirr|awash[-.]|awashbank|abyssinia[-.]|abyssiniabank|boa[-.]|dashen[-.]|dashenbank|m-?pesa|zemen[-.]|coopbank|chapa[-.]|xn--)/i;
+  /(tele-?b[i1l]rr|eth[i1l]otelecom|cbe[-.]|cbepay|cbebirr|awash[-.]|awashbank|abyssinia[-.]|abyssiniabank|boa[-.]|dashen[-.]|dashenbank|dashensuperapp|m-?pesa|zemen[-.]|coopbank|wegagen|siinqee|ebirr|abaymobile|amharabank|chapa[-.]|xn--)/i;
 
 // Core unconditional rejection phrases (failed / reversed / OTP / fake / test)
 const NEGATIVE_PATTERNS = [
@@ -72,7 +81,7 @@ const NEGATIVE_PATTERNS = [
   /\brevers(?:ed|al|e|ing)\b/i,
   /\brevert(?:ed|ing)?\b/i,
   /\brefund(?:ed|s|ing)?\b/i,
-  /\bstatus\s*[:\-]?\s*(?:pending|processing|failed|cancelled|reversed|void)\b/i,
+  /\bstatus\s*[:-]?\s*(?:pending|processing|failed|cancelled|reversed|void)\b/i,
   /\btransaction\s+(?:is\s+)?(?:pending|processing|failed|cancelled|reversed|scheduled)\b/i,
   /\bscheduled\s+(?:transfer|payment|transaction)\b/i,
   /\binsufficient\b/i,
@@ -135,7 +144,7 @@ const CONFIRMATION_PATTERNS = [
   /\binvoice\s*(?:no\.?|number)/i,
   /\bref(?:erence)?\s*(?:no\.?|number|id)/i,
   /\breceipt\s*(?:no\.?|number|id)/i,
-  /\bstatus\s*[:\-]?\s*completed\b/i,
+  /\bstatus\s*[:-]?\s*completed\b/i,
   /\bpayment\s+date\b/i,
   /\btransaction\s+date\b/i,
   /\bofficial\s+receipt\b/i,
@@ -221,11 +230,37 @@ function detectProvider(text) {
   return null;
 }
 
+const CORPORATE_APEX_HOSTS = new Set([
+  'dashenbanksc.com',
+  'www.dashenbanksc.com',
+  'coopbankoromia.com.et',
+  'www.coopbankoromia.com.et',
+  'mpesa.et',
+  'safaricom.et',
+  'www.safaricom.et',
+  'cbe.com.et',
+  'www.cbe.com.et',
+  'ethiotelecom.et',
+  'www.ethiotelecom.et',
+  'bankofabyssinia.com',
+  'www.bankofabyssinia.com',
+  'awashbank.com',
+  'www.awashbank.com',
+  'zemenbank.com',
+  'www.zemenbank.com',
+  'wegagenbanksc.com.et',
+  'www.wegagenbanksc.com.et',
+  'amharabank.com.et',
+  'www.amharabank.com.et',
+  'siinqeebank.com',
+  'www.siinqeebank.com',
+]);
+
 function checkOfficialUrls(text) {
   const urlMatches = text.match(/https?:\/\/[^\s<>"')]+/gi) || [];
   let hasOfficialUrl = false;
   const officialHosts = [];
-  const urlRefIds = [];
+  const urlRefs = [];
 
   for (const rawUrl of urlMatches) {
     let parsed;
@@ -234,37 +269,60 @@ function checkOfficialUrls(text) {
     } catch {
       continue;
     }
+    const host = parsed.hostname.toLowerCase();
     // Reject HTTP downgrade or deceptive userinfo (https://ethiotelecom.et@evil.com)
     if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
-      if (PHISHING_HOST_RE.test(parsed.hostname) || parsed.username) {
-        return { ok: false, hasOfficialUrl: false, officialHosts: [], urlRefIds: [] };
+      if (PHISHING_HOST_RE.test(host) || parsed.username) {
+        return { ok: false, hasOfficialUrl: false, officialHosts: [], urlRefIds: [], urlRefs: [] };
       }
       continue;
     }
 
-    const host = parsed.hostname.toLowerCase();
     const isOfficial = OFFICIAL_RECEIPT_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
     if (!isOfficial) {
+      // Allow legitimate corporate apex marketing links passively (no score boost, no phishing false-positive)
+      if (CORPORATE_APEX_HOSTS.has(host)) {
+        continue;
+      }
       if (PHISHING_HOST_RE.test(host)) {
-        return { ok: false, hasOfficialUrl: false, officialHosts: [], urlRefIds: [] };
+        return { ok: false, hasOfficialUrl: false, officialHosts: [], urlRefIds: [], urlRefs: [] };
       }
       continue;
     }
 
     hasOfficialUrl = true;
     officialHosts.push(host);
-    const tbMatch = parsed.pathname.match(/\/receipt\/([A-Z0-9]{6,24})/i);
-    if (tbMatch?.[1]) urlRefIds.push(tbMatch[1].toUpperCase());
-    const idParam =
-      parsed.searchParams.get('id') ||
-      parsed.searchParams.get('ref') ||
-      parsed.searchParams.get('trx');
-    if (idParam && /^[A-Z0-9]{6,32}$/i.test(idParam)) {
-      urlRefIds.push(idParam.toUpperCase());
+
+    // Check specific multi-segment receipt routes BEFORE generic /receipt/ or bare root segment
+    const pathMatch =
+      parsed.pathname.match(/\/receipt\/generate\/([A-Z0-9_-]{8,32})\/?$/i) ||
+      parsed.pathname.match(/\/generate\/([A-Z0-9_-]{8,32})\/?$/i) ||
+      parsed.pathname.match(/\/info\/([A-Z0-9_-]{10,32})\/?$/i) ||
+      parsed.pathname.match(/\/ft\/([A-Z0-9_-]{12,32})(?:\/pdf)?\/?$/i) ||
+      parsed.pathname.match(/\/(?:coopay|wegagen|siinqee)\/([A-Z0-9_-]{8,32})\/?$/i) ||
+      parsed.pathname.match(/\/receipt\/([A-Z0-9_-]{6,32})\/?$/i) ||
+      parsed.pathname.match(/^\/([A-Z0-9_-]{10,32})\/?$/i);
+    // Keep any digit-bearing token (even tampered ones with 000000/234567) so Layer 8 rejects mismatches;
+    // ignore pure-alpha route words like /personal-banking or /transactions.
+    if (pathMatch?.[1] && /\d/.test(pathMatch[1])) {
+      urlRefs.push({ host, id: canonicalizeRef(pathMatch[1]) });
+    }
+
+    const wantedParams = new Set(['id', 'tid', 'ref', 'trx', 'trxno', 'txref', 'receiptid']);
+    for (const [k, v] of parsed.searchParams.entries()) {
+      if (wantedParams.has(k.toLowerCase()) && /^[A-Z0-9_-]{6,32}$/i.test(v) && /\d/.test(v)) {
+        urlRefs.push({ host, id: canonicalizeRef(v) });
+      }
     }
   }
 
-  return { ok: true, hasOfficialUrl, officialHosts, urlRefIds };
+  return {
+    ok: true,
+    hasOfficialUrl,
+    officialHosts,
+    urlRefIds: urlRefs.map((r) => r.id),
+    urlRefs,
+  };
 }
 
 function parseNumberStrict(raw) {
@@ -291,7 +349,7 @@ function extractAmounts(text) {
 
   // Reject explicit non-ETB currency in labeled payment/transfer amounts
   const foreignTransferRe =
-    /(?:settled\s+amount|(?:transfer|payment|donation|txn|transaction)\s+amount|transferred|sent|paid|deposited|debited|credited|received)\s*[:\-]?\s*(?:with\s+|of\s+|an\s+amount\s+of\s+)?(?:(?:usd|eur|gbp|kes|sar|aed|cad)\s*[0-9]|[0-9][0-9,]*(?:\.[0-9]{1,2})?\s*(?:usd|eur|gbp|kes|sar|aed|cad)\b)/i;
+    /(?:settled\s+amount|(?:transfer|payment|donation|txn|transaction)\s+amount|transferred|sent|paid|deposited|debited|credited|received)\s*[:-]?\s*(?:with\s+|of\s+|an\s+amount\s+of\s+)?(?:(?:usd|eur|gbp|kes|sar|aed|cad)\s*[0-9]|[0-9][0-9,]*(?:\.[0-9]{1,2})?\s*(?:usd|eur|gbp|kes|sar|aed|cad)\b)/i;
   if (foreignTransferRe.test(flat)) {
     return { ok: false, amount: null };
   }
@@ -421,42 +479,76 @@ function isValidRefToken(token) {
   if (/^(?:TEST|FAKE|DEMO|MOCK|SAMPLE|DUMMY|VOID)\d*/i.test(t)) return false;
   if (/^(?:09|07|2519|2517)\d{8}$/.test(t)) return false;
   if (/^20[12]\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/.test(t)) return false;
+  // Guard English words ending with a year or year-month (e.g. CENTRAL2026, DETAILS26, CHQ202601)
+  if (/^[A-Z]{4,}20[23]\d(?:0[1-9]|1[0-2])?$/.test(t)) return false;
   return true;
 }
 
-function extractTxRef(text, urlRefIds) {
+function normalizeUrlRefForHost(rawId, host = '') {
+  const id = canonicalizeRef(rawId);
+  const h = host.toLowerCase();
+  // Strip account suffix/prefix on URL-only tokens so text+ref and URL-only receipts share identical tx_ref & dedup hash
+  if (h.includes('cbe.') && !h.includes('cbepay1')) {
+    const m = id.match(/^(FT\d{2}[A-Z0-9]{6,10})\d{8}$/);
+    if (m) return m[1];
+  }
+  if (h.includes('bankofabyssinia.')) {
+    const m = id.match(/^(FT\d{2}[A-Z0-9]{6,12})\d{5}$/);
+    if (m) return m[1];
+  }
+  if (h.includes('zemenbank.')) {
+    const m = id.match(/^\d{8}(\d{3}IBET[A-Z0-9]{6,12})$/);
+    if (m) return m[1];
+  }
+  return id;
+}
+
+function extractTxRef(text, urlRefs) {
   const flat = text.replace(/\s+/g, ' ');
-  const labeledPatterns = [
-    /(?:transaction\s*(?:number|no\.?|id)|txn\s*(?:id|no\.?)|trx\s*(?:id|no\.?)|trans\s*(?:id|no\.?)|tx\s*ref|invoice\s*(?:no\.?|number)|ref(?:erence)?\s*(?:no\.?|number|id)?|receipt\s*(?:no\.?|number|id)|ft\s*(?:no\.?|number|id)|የግብይት\s*ቁጥር)\s*(?:is\s*:?|is|:|#|-)?\s*([A-Z0-9][A-Z0-9\-_]{5,30})/i,
-  ];
-  for (const re of labeledPatterns) {
-    const m = flat.match(re);
+  const labeledRe =
+    /\b(?:transaction\s*(?:number|no\.?|id|reference)|transfer\s+reference|txn\s*(?:id|no\.?)|trx\s*(?:id|no\.?)|trans\s*(?:id|no\.?)|tx\s*ref\.?|ft\s*ref\.?|invoice\s*(?:no\.?|number)|ref(?:erence)?\.?\s*(?:no\.?|number|id)?|receipt\s*(?:no\.?|number|id)|ft\s*(?:no\.?|number|id)|የግብይት\s*ቁጥር|ማጣቀሻ\s*ቁጥር)\s*(?:is\s*:?|is|:|#|-)?\s*([A-Z0-9][A-Z0-9\-_]{5,30})/gi;
+  for (const m of flat.matchAll(labeledRe)) {
     if (m?.[1] && isValidRefToken(m[1])) {
-      return canonicalizeRef(m[1]);
+      return normalizeUrlRefForHost(m[1]);
     }
   }
 
-  // Known Ethiopian bank / mobile-money transaction ID prefixes (strict lengths/charsets)
+  // Known 2026/2027 Ethiopian bank / mobile-money transaction ID prefixes (specific formats first)
   const prefixPatterns = [
+    /\b(FT\d{2}[A-Z0-9]{8})(?=\d{8}\b)/i, // CBE URL-only {FT12}{last8}
+    /\b(FT\d{2}[A-Z0-9]{6,10})(?=\d{5}\b)/i, // BoA URL-only {FT10-14}{last5}
     /\b(FT\d{2}[A-Z0-9]{6,14})\b/i,
-    /\b((?:CB|CE|CF|CG|CI|CJ|CK|CL|DB|DC|DD|DF|DG|DH|DI|DJ|DK|DL|DS)[A-Z0-9]{6,12})\b/i,
-    /\b(TT\d{4}[A-Z0-9]{4,14})\b/i,
+    /\b(B\d{2}[A-Z0-9]{10,16})\b/i, // Dashen 16-char FT Ref (e.g. B22WDTI...)
+    /\b(\d{3}IBET[A-Z0-9]{6,12})\b/i, // Zemen 16-char ref
+    /\b((?:SLK|MP)[A-Z0-9]{6,14})\b/i, // M-Pesa Ethiopia SLK/MP refs
+    /\b([T-Z][A-L][1-9A-Z][A-Z0-9]{7})\b/i, // M-Pesa 10-char code (2025-2031, days 1-9 & A-Z)
     /\b(TXN[A-Z0-9]{5,18})\b/i,
-    /\b((?:SLK|MP)[A-Z0-9]{6,14})\b/i,
+    /\b(TT\d{4}[A-Z0-9]{4,14})\b/i,
     /\b(BOA[A-Z0-9]{6,16})\b/i,
     /\b(AW\d{2}[A-Z0-9]{5,14})\b/i,
     /\b(CH\d{2}[A-Z0-9]{5,14})\b/i,
     /\b(DA\d{2}[A-Z0-9]{5,14})\b/i,
+    /\b((?:DET|CHQ|DAB|DJA|DEL|ADQ|DTS|CBK|DLK|DT)[A-Z0-9]{6,12})\b/i, // Telebirr / CBE Birr
+    /\b((?:CB|CE|CF|CG|CI|CJ|CK|CL|DB|DC|DD|DE|DF|DG|DH|DI|DJ|DK|DL|DS)[A-Z0-9]{6,12})\b/i,
   ];
   for (const re of prefixPatterns) {
-    const m = flat.match(re);
-    if (m?.[1] && isValidRefToken(m[1])) {
-      return canonicalizeRef(m[1]);
+    for (const m of flat.matchAll(new RegExp(re.source, 'gi'))) {
+      if (m?.[1] && isValidRefToken(m[1])) {
+        const tok = canonicalizeRef(m[1]);
+        // Avoid generic English words + 2-digit suffix like DELIVER26, DETAILS26, CENTRAL26
+        if (/^[A-Z]{5,}\d{2}$/.test(tok)) continue;
+        return tok;
+      }
     }
   }
 
-  for (const id of urlRefIds) {
-    if (isValidRefToken(id)) return canonicalizeRef(id);
+  const refs = Array.isArray(urlRefs) ? urlRefs : [];
+  for (const entry of refs) {
+    const rawId = typeof entry === 'string' ? entry : entry?.id;
+    const host = typeof entry === 'string' ? '' : entry?.host || '';
+    if (rawId && isValidRefToken(rawId)) {
+      return normalizeUrlRefForHost(rawId, host);
+    }
   }
 
   return null;
@@ -534,7 +626,7 @@ function validateDates(text) {
       }
     }
     // DD/MM/YY (e.g. M-Pesa 26/12/26)
-    for (const m of segment.matchAll(/\b(0?[1-9]|[12]\d|3[01])[/\-](0?[1-9]|1[0-3])[/\-](\d{2})\b/g)) {
+    for (const m of segment.matchAll(/\b(0?[1-9]|[12]\d|3[01])[/-](0?[1-9]|1[0-3])[/-](\d{2})\b/g)) {
       const yr = 2000 + Number(m[3]);
       out.push(checkCandidate(yr, Number(m[2]), Number(m[1]), true));
     }
@@ -544,7 +636,7 @@ function validateDates(text) {
       if (mon) out.push(checkCandidate(Number(m[3]), mon, Number(m[1]), false));
     }
     // Mon DD, YYYY
-    for (const m of segment.matchAll(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[\s\-]+(0?[1-9]|[12]\d|3[01])\s*,?\s*(20\d{2})\b/gi)) {
+    for (const m of segment.matchAll(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[\s-]+(0?[1-9]|[12]\d|3[01])\s*,?\s*(20\d{2})\b/gi)) {
       const mon = MONTH_MAP[m[1].toLowerCase()];
       if (mon) out.push(checkCandidate(Number(m[3]), mon, Number(m[2]), false));
     }
@@ -596,10 +688,10 @@ function normalizePhoneVariants(digits) {
 
 function stripSenderClauses(text) {
   return text
-    .replace(/^\s*dear\s+(?:mr\.?|ms\.?|mrs\.?|dr\.?|ato|w\/ro)?\s*(?:(?!\byou\s+have\b)[^\n,!?]){2,45}[,!?]?/gimu, ' ')
-    .replace(/^\s*ውድ\s+(?:[^\n,!?።ለ(]){1,24}[,!?]?/gmu, ' ')
-    .replace(/^\s*(?:payer(?:\s+name)?|sender(?:\s+name)?|from(?:\s+account)?)\s*[:\-].*$/gimu, ' ')
-    .replace(/\bfrom\s+(?:account|acc|acct|a\/c)\s*(?:no\.?|number)?\s*[:\-]?\s*[0-9*xX•·.-]{4,24}/gi, ' ');
+    .replace(/^\s*(?:[a-z0-9 &/.'-]{2,26}:\s*)?dear\s+(?:mr\.?|ms\.?|mrs\.?|dr\.?|ato|w\/ro)?\s*(?:(?!\byou\s+have\b)[^\n,!?]){2,45}[,!?]?/gimu, ' ')
+    .replace(/^\s*(?:[^\n:]{1,22}:\s*)?ውድ\s+(?:[^\n,!?።ለ(]){1,24}[,!?]?/gmu, ' ')
+    .replace(/^\s*(?:payer(?:\s+name)?|sender(?:\s+name)?|from(?:\s+account)?)\s*[:-].*$/gimu, ' ')
+    .replace(/\bfrom\s+(?:account|acc|acct|a\/c)\s*(?:no\.?|number)?\s*[:-]?\s*[0-9*xX•·.-]{4,24}/gi, ' ');
 }
 
 function matchesAccountNumber(searchText, accountNumber) {
@@ -653,7 +745,7 @@ function matchesAccountName(searchSpace, accountName) {
     const solo = rawTokens[0];
     if (matched.length !== 1 || solo.length < 4) return false;
     const soloCue = new RegExp(
-      `(?:(?:^|[\\s,:])(?:to|credited\\s+party(?:\\s+name)?|beneficiary|receiver|payee|ለ)\\s*[:\\-]?\\s*)${solo}(?=$|[\\s,.;:!?()])`,
+      `(?:(?:^|[\\s,:])(?:to|credited\\s+party(?:\\s+name)?|beneficiary|receiver|payee|ለ)\\s*[:-]?\\s*)${solo}(?=$|[\\s,.;:!?()])`,
       'iu'
     );
     return soloCue.test(searchSpace);
@@ -661,6 +753,24 @@ function matchesAccountName(searchSpace, accountName) {
 
   // Require at least 2 matching tokens for multi-token names (prevents common first-name spoofing)
   return matched.length >= 2;
+}
+
+function nameAppearsInRecipientClause(searchSpace, accountName) {
+  const rawTokens = normalizeNameText(accountName)
+    .split(' ')
+    .filter((tok) => tok.length >= 3 && !COMMON_STOP_WORDS.has(tok));
+  if (rawTokens.length === 0) return false;
+  const cueMatches = searchSpace.matchAll(
+    /(?:(?<=^|[\s,:])(?:to|credited\s+party(?:\s+name)?|beneficiary(?:\s+name)?|receiver(?:\s+name)?|payee|ለ)\s*[:-]?\s*)([^\n.;!?]{1,64})/giu
+  );
+  for (const m of cueMatches) {
+    const clause = ` ${normalizeNameText(m[1])} `;
+    const hits = rawTokens.filter((tok) => clause.includes(` ${tok} `));
+    if (rawTokens.length === 1 ? hits.length >= 1 : hits.length >= 2) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function bankMatchesText(text, bankName) {
@@ -682,10 +792,8 @@ function matchesCampaignRecipient(text, accounts) {
 
     const nameOk = matchesAccountName(searchSpace, acc.accountName);
     if (nameOk) {
-      // If bank name matches OR full 2+ token recipient name appears after an explicit cue, accept
+      if (nameAppearsInRecipientClause(searchSpace, acc.accountName)) return true;
       if (bankMatchesText(text, acc.bankName)) return true;
-      const cuePresent = /(?:to|credited\s+party|beneficiary|receiver|payee|ለ)\s*[:\-]?/iu.test(searchSpace);
-      if (cuePresent) return true;
     }
   }
   return false;
@@ -746,23 +854,38 @@ export async function verifyTransaction({ rawText, accounts }) {
   if (!amountCheck.ok || !amountCheck.amount) return { ok: false };
 
   // Layer 7: Genuine canonical transaction reference ID (no synthetic fallback)
-  const txRef = extractTxRef(text, urlCheck.urlRefIds);
+  const txRef = extractTxRef(text, urlCheck.urlRefs);
   if (!txRef) return { ok: false };
 
-  // Layer 8: Strict URL receipt ID <-> text Transaction Ref cross-consistency check
-  if (urlCheck.urlRefIds.length > 0) {
-    const isCbeReceipt = urlCheck.officialHosts.some((h) => h.includes('cbe.'));
-    const matchesAnyUrlId = urlCheck.urlRefIds.some((rawId) => {
-      const id = canonicalizeRef(rawId);
+  // Layer 8: Strict host-paired URL receipt ID <-> text Transaction Ref cross-consistency check
+  if (urlCheck.urlRefs.length > 0) {
+    const matchesAnyUrlId = urlCheck.urlRefs.some(({ host, id }) => {
       if (id === txRef) return true;
-      // Official apps.cbe.com.et links append the last 8 digits of the account to the FT ref
-      if (isCbeReceipt && id.startsWith(txRef)) {
-        const suffix = id.slice(txRef.length);
-        return (
-          /^\d{8}$/.test(suffix) &&
-          Array.isArray(accounts) &&
-          accounts.some((acc) => String(acc.accountNumber || '').replace(/\D/g, '').endsWith(suffix))
-        );
+      const isCbe = host.includes('cbe.') && !host.includes('cbepay1');
+      const isBoa = host.includes('bankofabyssinia.');
+      const isZemen = host.includes('zemenbank.');
+      const isWegagen = host.includes('wegagenbank');
+      const isAbay = host.includes('abaymobile.');
+
+      // CBE: apps.cbe.com.et/?id={FT}{last8} or mbreciept.cbe.com.et/{FT}-{last8} (payer OR payee last 8 digits)
+      if (isCbe && id.startsWith(txRef) && /^\d{8}$/.test(id.slice(txRef.length))) {
+        return true;
+      }
+      // BoA: cs.bankofabyssinia.com/slip/?trx={FT}{last5}
+      if (isBoa && id.startsWith(txRef) && /^\d{5}$/.test(id.slice(txRef.length))) {
+        return true;
+      }
+      // Zemen: share.zemenbank.com/ft/{payerLast8}{ref16}
+      if (isZemen && id.endsWith(txRef) && /^\d{8}$/.test(id.slice(0, id.length - txRef.length))) {
+        return true;
+      }
+      // Wegagen: ref prefix inside extended share id
+      if (isWegagen && id.startsWith(txRef) && id.length - txRef.length >= 4 && id.length - txRef.length <= 16) {
+        return true;
+      }
+      // Abay: ref prefix inside extended share token
+      if (isAbay && id.startsWith(txRef) && id.length - txRef.length >= 4 && id.length - txRef.length <= 16) {
+        return true;
       }
       return false;
     });

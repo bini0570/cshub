@@ -1,7 +1,8 @@
 import { verifyTransaction } from './verify.js';
 
 const MAX_DONATION_BODY_BYTES = 24_000;
-const MAX_CAMPAIGN_BODY_BYTES = 4_096;
+const MAX_CAMPAIGN_BODY_BYTES = 131_072; // Allows compact compressed recipient avatar photo (<= ~90 KB)
+const SAFE_PHOTO_RE = /^data:image\/(?:webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/;
 
 let schemaReady = false;
 
@@ -110,6 +111,7 @@ async function ensureTables(db) {
         min_donation INTEGER NOT NULL DEFAULT 50,
         max_donation INTEGER NOT NULL DEFAULT 2000,
         accounts_json TEXT NOT NULL DEFAULT '[]',
+        photo_data_url TEXT,
         updated_at TEXT NOT NULL DEFAULT (datetime('now'))
       )`
     )
@@ -131,6 +133,7 @@ async function ensureTables(db) {
     )
     .run();
 
+  await addColumnIfMissing(db, 'ALTER TABLE campaign ADD COLUMN photo_data_url TEXT');
   await addColumnIfMissing(db, 'ALTER TABLE donations ADD COLUMN content_hash TEXT');
   await addColumnIfMissing(db, 'ALTER TABLE donations ADD COLUMN file_hash TEXT');
   await db
@@ -151,7 +154,7 @@ async function getCampaign(db) {
   await ensureTables(db);
   const row = await db
     .prepare(
-      'SELECT target_amount AS targetAmount, min_donation AS minDonation, max_donation AS maxDonation, accounts_json AS accountsJson, updated_at AS updatedAt FROM campaign WHERE id = 1'
+      'SELECT target_amount AS targetAmount, min_donation AS minDonation, max_donation AS maxDonation, accounts_json AS accountsJson, photo_data_url AS photoUrl, updated_at AS updatedAt FROM campaign WHERE id = 1'
     )
     .first();
   if (!row) return null;
@@ -167,6 +170,7 @@ async function getCampaign(db) {
     minDonation: Number(row.minDonation || 50),
     maxDonation: Number(row.maxDonation || 2000),
     accounts,
+    photoUrl: typeof row.photoUrl === 'string' && SAFE_PHOTO_RE.test(row.photoUrl) ? row.photoUrl : null,
     updatedAt: row.updatedAt,
   };
 }
@@ -208,7 +212,7 @@ export default {
       }
     }
 
-    // Campaign setup API (Target + 1 to 3 Bank Accounts)
+    // Campaign setup API (Target + Photo + 1 to 3 Bank Accounts)
     if (url.pathname === '/api/campaign') {
       if (!env.DB) {
         return json({ error: 'Service unavailable.' }, 503);
@@ -246,7 +250,12 @@ export default {
           const body = parsed.data;
           const rawTarget = Number(body?.targetAmount);
           const targetAmount = Math.round(rawTarget);
-          if (!Number.isFinite(rawTarget) || !Number.isInteger(targetAmount) || targetAmount <= 0 || targetAmount > 10_000_000_000) {
+          if (
+            !Number.isFinite(rawTarget) ||
+            !Number.isInteger(targetAmount) ||
+            targetAmount <= 0 ||
+            targetAmount > 10_000_000_000
+          ) {
             return json({ error: 'Invalid target amount.' }, 400);
           }
 
@@ -255,11 +264,15 @@ export default {
             return json({ error: 'Provide 1 to 3 bank accounts.' }, 400);
           }
 
-          const accounts = rawAccounts.map((a) => ({
-            bankName: String(a?.bankName ?? '').trim().slice(0, 60),
-            accountName: String(a?.accountName ?? '').trim().slice(0, 80),
-            accountNumber: String(a?.accountNumber ?? '').trim().slice(0, 60),
-          }));
+          const accounts = rawAccounts.map((a) => {
+            const rawBankId = typeof a?.bankId === 'string' ? a.bankId.trim().toLowerCase() : '';
+            return {
+              bankId: /^[a-z0-9_-]{1,24}$/.test(rawBankId) ? rawBankId : '',
+              bankName: String(a?.bankName ?? '').trim().slice(0, 60),
+              accountName: String(a?.accountName ?? '').trim().slice(0, 80),
+              accountNumber: String(a?.accountNumber ?? '').trim().slice(0, 60),
+            };
+          });
 
           const validAccounts = accounts.every(
             (a) =>
@@ -271,18 +284,29 @@ export default {
             return json({ error: 'Invalid bank account details.' }, 400);
           }
 
+          let photoUrl = null;
+          if (typeof body?.photoUrl === 'string' && body.photoUrl.trim().length > 0) {
+            const p = body.photoUrl.trim();
+            if (p.length <= 120_000 && SAFE_PHOTO_RE.test(p)) {
+              photoUrl = p;
+            } else {
+              return json({ error: 'Invalid photo.' }, 400);
+            }
+          }
+
           await ensureTables(env.DB);
           await env.DB.prepare(
-            `INSERT INTO campaign (id, target_amount, min_donation, max_donation, accounts_json, updated_at)
-             VALUES (1, ?1, 50, 2000, ?2, datetime('now'))
+            `INSERT INTO campaign (id, target_amount, min_donation, max_donation, accounts_json, photo_data_url, updated_at)
+             VALUES (1, ?1, 50, 2000, ?2, ?3, datetime('now'))
              ON CONFLICT(id) DO UPDATE SET
                target_amount = excluded.target_amount,
                min_donation = 50,
                max_donation = 2000,
                accounts_json = excluded.accounts_json,
+               photo_data_url = excluded.photo_data_url,
                updated_at = datetime('now')`
           )
-            .bind(targetAmount, JSON.stringify(accounts))
+            .bind(targetAmount, JSON.stringify(accounts), photoUrl)
             .run();
 
           const campaign = await getCampaign(env.DB);
@@ -346,7 +370,6 @@ export default {
             return wrongTx();
           }
 
-          // Atomic insert relying on UNIQUE constraints (tx_ref, content_hash, file_hash); store NULL raw_excerpt (no donor PII)
           try {
             await env.DB.prepare(
               `INSERT INTO donations (tx_ref, amount, provider, source, raw_excerpt, content_hash, file_hash)

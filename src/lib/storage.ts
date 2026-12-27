@@ -25,12 +25,18 @@ function safeWrite(key: string, value: unknown): void {
   }
 }
 
+const SAFE_PHOTO_RE = /^data:image\/(?:webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/;
+
 export function loadLocalCampaign(): CampaignConfig | null {
   const cfg = safeRead<CampaignConfig | null>(KEYS.campaign, null);
   if (!cfg || !cfg.targetAmount || cfg.targetAmount <= 0 || !Array.isArray(cfg.accounts) || cfg.accounts.length === 0) {
     return null;
   }
-  return cfg;
+  const photoUrl =
+    typeof cfg.photoUrl === 'string' && cfg.photoUrl.length <= 120_000 && SAFE_PHOTO_RE.test(cfg.photoUrl)
+      ? cfg.photoUrl
+      : null;
+  return { ...cfg, photoUrl };
 }
 
 export function saveLocalCampaign(campaign: CampaignConfig): void {
